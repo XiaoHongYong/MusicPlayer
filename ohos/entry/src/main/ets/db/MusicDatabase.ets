@@ -1,5 +1,6 @@
 import { relationalStore } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
+import { Format } from '../common/Format';
 import { Logger } from '../common/Logger';
 
 const TAG = 'MusicDatabase';
@@ -104,7 +105,68 @@ export class MusicDatabase {
     await store.executeSql(CREATE_LYRICS);
     await store.executeSql(CREATE_APP_STATE);
     MusicDatabase.store = store;
+    await MusicDatabase.migrateEncodedMetadata(store);
     Logger.info(TAG, 'Database initialized');
+  }
+
+  /**
+   * 将已入库的 URL 编码标题/艺术家/专辑解码为明文，保证搜索和按艺术家/专辑查询可用。
+   */
+  private static async migrateEncodedMetadata(store: relationalStore.RdbStore): Promise<void> {
+    const flagKey: string = 'meta_uri_decoded_v2';
+    const flagRs: relationalStore.ResultSet = await store.querySql(
+      'SELECT value FROM app_state WHERE key = ? LIMIT 1', [flagKey]);
+    let done: boolean = false;
+    try {
+      if (flagRs.goToNextRow()) {
+        const index: number = flagRs.getColumnIndex('value');
+        done = !flagRs.isColumnNull(index) && flagRs.getString(index) === '1';
+      }
+    } finally {
+      flagRs.close();
+    }
+    if (done) {
+      return;
+    }
+
+    const rs: relationalStore.ResultSet = await store.querySql(
+      'SELECT id, title, artist, album, album_artist FROM tracks WHERE ' +
+        "instr(title, '%') > 0 OR instr(artist, '%') > 0 OR " +
+        "instr(album, '%') > 0 OR instr(album_artist, '%') > 0", []);
+    let fixed: number = 0;
+    try {
+      while (rs.goToNextRow()) {
+        const id: string = rs.getString(rs.getColumnIndex('id'));
+        const titleRaw: string = rs.isColumnNull(rs.getColumnIndex('title')) ?
+          '' : rs.getString(rs.getColumnIndex('title'));
+        const artistRaw: string = rs.isColumnNull(rs.getColumnIndex('artist')) ?
+          '' : rs.getString(rs.getColumnIndex('artist'));
+        const albumRaw: string = rs.isColumnNull(rs.getColumnIndex('album')) ?
+          '' : rs.getString(rs.getColumnIndex('album'));
+        const albumArtistRaw: string = rs.isColumnNull(rs.getColumnIndex('album_artist')) ?
+          '' : rs.getString(rs.getColumnIndex('album_artist'));
+        const title: string = Format.normalizeMetaText(titleRaw);
+        const artist: string = Format.normalizeMetaText(artistRaw);
+        const album: string = Format.normalizeMetaText(albumRaw);
+        const albumArtist: string = Format.normalizeMetaText(albumArtistRaw);
+        if (title === titleRaw && artist === artistRaw && album === albumRaw &&
+          albumArtist === albumArtistRaw) {
+          continue;
+        }
+        await store.executeSql(
+          'UPDATE tracks SET title = ?, artist = ?, album = ?, album_artist = ? WHERE id = ?',
+          [title, artist, album, albumArtist, id]);
+        fixed++;
+      }
+    } finally {
+      rs.close();
+    }
+
+    await store.executeSql(
+      'INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)', [flagKey, '1']);
+    if (fixed > 0) {
+      Logger.info(TAG, `Normalized URI metadata for ${fixed} tracks`);
+    }
   }
 
   static storeOrThrow(): relationalStore.RdbStore {

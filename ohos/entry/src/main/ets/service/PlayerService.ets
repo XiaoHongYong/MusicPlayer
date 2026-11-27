@@ -768,6 +768,18 @@ export class PlayerService {
       .catch((error: Error) => Logger.warn(TAG, `record play failed: ${error.message}`));
   }
 
+  /** 歌词导入/下载后刷新缓存与 AVSession。 */
+  async reloadLyrics(trackId: string): Promise<void> {
+    LyricService.clearCache(trackId);
+    const track: Track | null = this.currentTrack();
+    if (track === null || track.id !== trackId) {
+      return;
+    }
+    this.lyricIndex = -2;
+    await this.refreshSessionMetadata(track);
+    this.updateSessionLyric();
+  }
+
   private async refreshSessionMetadata(track: Track): Promise<void> {
     try {
       const document: LyricDocument = await LyricService.load(track.id);

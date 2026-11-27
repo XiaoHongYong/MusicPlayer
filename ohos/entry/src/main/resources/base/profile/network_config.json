@@ -1,0 +1,19 @@
+{
+  "network-security-config": {
+    "domain-config": [
+      {
+        "cleartextTrafficPermitted": true,
+        "domains": [
+          {
+            "name": "search.crintsoft.com",
+            "include-subdomains": true
+          },
+          {
+            "name": "crintsoft.com",
+            "include-subdomains": true
+          }
+        ]
+      }
+    ]
+  }
+}

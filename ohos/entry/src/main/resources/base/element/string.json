@@ -11,6 +11,10 @@
     {
       "name": "EntryAbility_label",
       "value": "音乐播放器"
+    },
+    {
+      "name": "internet_permission_reason",
+      "value": "用于搜索和下载在线歌词"
     }
   ]
 }

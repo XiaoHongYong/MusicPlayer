@@ -1,4 +1,5 @@
 import { relationalStore } from '@kit.ArkData';
+import { Format } from '../common/Format';
 import { Track, AlbumInfo, ArtistInfo, TrackSort } from '../model/Track';
 import { MusicDatabase } from './MusicDatabase';
 
@@ -27,10 +28,10 @@ export class TrackRepository {
   private static readTrack(rs: relationalStore.ResultSet): Track {
     const track = new Track();
     track.id = readText(rs, rs.getColumnIndex('id'));
-    track.title = readText(rs, rs.getColumnIndex('title'));
-    track.artist = readText(rs, rs.getColumnIndex('artist'));
-    track.album = readText(rs, rs.getColumnIndex('album'));
-    track.albumArtist = readText(rs, rs.getColumnIndex('album_artist'));
+    track.title = Format.normalizeMetaText(readText(rs, rs.getColumnIndex('title')));
+    track.artist = Format.normalizeMetaText(readText(rs, rs.getColumnIndex('artist')));
+    track.album = Format.normalizeMetaText(readText(rs, rs.getColumnIndex('album')));
+    track.albumArtist = Format.normalizeMetaText(readText(rs, rs.getColumnIndex('album_artist')));
     track.duration = readNumber(rs, rs.getColumnIndex('duration'));
     track.filePath = readText(rs, rs.getColumnIndex('file_path'));
     track.sourceUri = readText(rs, rs.getColumnIndex('source_uri'));
@@ -274,8 +275,8 @@ export class TrackRepository {
     try {
       while (rs.goToNextRow()) {
         const album = new AlbumInfo();
-        album.name = readText(rs, rs.getColumnIndex('album'));
-        album.artist = readText(rs, rs.getColumnIndex('album_artist'));
+        album.name = Format.normalizeMetaText(readText(rs, rs.getColumnIndex('album')));
+        album.artist = Format.normalizeMetaText(readText(rs, rs.getColumnIndex('album_artist')));
         album.trackCount = readNumber(rs, rs.getColumnIndex('cnt'));
         album.coverPath = readText(rs, rs.getColumnIndex('cover'));
         album.duration = readNumber(rs, rs.getColumnIndex('total'));
@@ -307,7 +308,7 @@ export class TrackRepository {
     try {
       while (rs.goToNextRow()) {
         const artist = new ArtistInfo();
-        artist.name = readText(rs, rs.getColumnIndex('artist'));
+        artist.name = Format.normalizeMetaText(readText(rs, rs.getColumnIndex('artist')));
         artist.trackCount = readNumber(rs, rs.getColumnIndex('cnt'));
         artist.coverPath = readText(rs, rs.getColumnIndex('cover'));
         result.push(artist);

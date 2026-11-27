@@ -46,12 +46,56 @@ export class Format {
 
   static fileName(path: string): string {
     const index: number = path.lastIndexOf('/');
-    return index >= 0 ? path.substring(index + 1) : path;
+    const raw: string = index >= 0 ? path.substring(index + 1) : path;
+    return Format.normalizeMetaText(raw);
   }
 
   static fileExtension(path: string): string {
     const name: string = Format.fileName(path);
     const index: number = name.lastIndexOf('.');
     return index >= 0 ? name.substring(index + 1).toLowerCase() : '';
+  }
+
+  /**
+   * 元数据文本统一转换：去空白，并解开 URI 百分比编码（含双重编码）。
+   * 解析 title / artist / album 等字段后都应走这里。
+   */
+  static normalizeMetaText(value: string): string {
+    if (value.length === 0) {
+      return '';
+    }
+    let text: string = value.trim();
+    if (text.length === 0) {
+      return '';
+    }
+    // 最多解 3 次，覆盖 %25E6… 这类双重编码
+    for (let i = 0; i < 3; i++) {
+      const decoded: string = Format.decodeUriText(text);
+      if (decoded === text) {
+        break;
+      }
+      text = decoded.trim();
+    }
+    return text;
+  }
+
+  /**
+   * 解码 URI 百分比编码（如 %E6%9D%8E → 李）。
+   * 选择器 URI、部分元数据会带编码；非编码文本原样返回。
+   */
+  static decodeUriText(value: string): string {
+    if (value.length === 0 || value.indexOf('%') < 0) {
+      return value;
+    }
+    if (!/%[0-9A-Fa-f]{2}/.test(value)) {
+      return value;
+    }
+    try {
+      // application/x-www-form-urlencoded 里空格常写成 +
+      const prepared: string = value.indexOf('+') >= 0 ? value.replace(/\+/g, '%20') : value;
+      return decodeURIComponent(prepared);
+    } catch (error) {
+      return value;
+    }
   }
 }

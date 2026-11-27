@@ -37,6 +37,7 @@ struct NowPlaying {
   @State showLyrics: boolean = false;
   @State dragging: boolean = false;
   @State dragValue: number = 0;
+  @State lyricsReloadToken: number = 0;
 
   private listener: PlayerListener = (snapshot: PlayerSnapshot) => {
     this.onSnapshot(snapshot);
@@ -72,6 +73,7 @@ struct NowPlaying {
 
   onPageShow(): void {
     this.pageVisible = true;
+    this.lyricsReloadToken++;
     this.updateAnimationState();
     SystemBars.applyNowPlaying();
   }
@@ -183,20 +185,6 @@ struct NowPlaying {
           angle: 180,
           colors: [[this.palette.primary, 0.0], [this.palette.secondary, 0.62], ['#07080C', 1.0]]
         })
-      Circle()
-        .width(360)
-        .height(360)
-        .fill(this.palette.accent)
-        .opacity(this.glow * 0.32)
-        .blur(90)
-        .offset({ x: 80, y: -200 })
-      Circle()
-        .width(300)
-        .height(300)
-        .fill(this.palette.primary)
-        .opacity(this.glow * 0.4)
-        .blur(80)
-        .offset({ x: -120, y: 120 })
     }
     .width('100%')
     .height('100%')
@@ -274,6 +262,8 @@ struct NowPlaying {
       LyricsPanel({
         trackId: this.snapshot.track === null ? '' : this.snapshot.track.id,
         playPosition: this.snapshot.position,
+        reloadToken: this.lyricsReloadToken,
+        accentColor: this.palette.accent,
         onSeek: (positionMs: number) => {
           PlayerService.get().seek(positionMs);
         }
@@ -412,7 +402,7 @@ struct NowPlaying {
       AppIcon({
         source: this.snapshot.status === PlayerStatus.PLAYING ?
           $r('app.media.ic_pause') : $r('app.media.ic_play'),
-        iconSize: 32,
+        iconSize: 40,
         color: '#17181C',
         label: this.snapshot.status === PlayerStatus.PLAYING ? '暂停' : '播放',
         hitSize: 60,

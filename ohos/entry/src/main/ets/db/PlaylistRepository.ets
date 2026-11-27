@@ -1,4 +1,5 @@
 import { relationalStore } from '@kit.ArkData';
+import { Format } from '../common/Format';
 import { MusicDatabase } from './MusicDatabase';
 import { PlaylistInfo, Track } from '../model/Track';
 
@@ -122,10 +123,10 @@ export class PlaylistRepository {
       while (rs.goToNextRow()) {
         const track = new Track();
         track.id = readText(rs, rs.getColumnIndex('id'));
-        track.title = readText(rs, rs.getColumnIndex('title'));
-        track.artist = readText(rs, rs.getColumnIndex('artist'));
-        track.album = readText(rs, rs.getColumnIndex('album'));
-        track.albumArtist = readText(rs, rs.getColumnIndex('album_artist'));
+        track.title = Format.normalizeMetaText(readText(rs, rs.getColumnIndex('title')));
+        track.artist = Format.normalizeMetaText(readText(rs, rs.getColumnIndex('artist')));
+        track.album = Format.normalizeMetaText(readText(rs, rs.getColumnIndex('album')));
+        track.albumArtist = Format.normalizeMetaText(readText(rs, rs.getColumnIndex('album_artist')));
         track.duration = readNumber(rs, rs.getColumnIndex('duration'));
         track.filePath = readText(rs, rs.getColumnIndex('file_path'));
         track.sourceUri = readText(rs, rs.getColumnIndex('source_uri'));

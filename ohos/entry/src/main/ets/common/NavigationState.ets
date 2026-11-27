@@ -6,4 +6,7 @@ export class NavigationState {
   static collectionType: string = '';
   static collectionName: string = '';
   static playlistId: string = '';
+  static lyricSearchTrackId: string = '';
+  static lyricSearchArtist: string = '';
+  static lyricSearchTitle: string = '';
 }

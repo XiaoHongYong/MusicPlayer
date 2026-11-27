@@ -5,6 +5,7 @@
     "pages/CollectionPage",
     "pages/PlaylistPage",
     "pages/QueuePage",
-    "pages/AddToPlaylistPage"
+    "pages/AddToPlaylistPage",
+    "pages/LyricSearchPage"
   ]
 }

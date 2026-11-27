@@ -30,7 +30,8 @@ export NODE_HOME=/Applications/DevEco-Studio.app/Contents/tools/node
 - 歌单：新建、重命名、删除、添加歌曲、移除歌曲、调整顺序。
 - 收藏与评分：列表长按菜单收藏，播放页收藏和五星评分。
 - 全屏播放页：封面呼吸、封面主色背景、柔和光晕；点击顶部“正在播放”文字在封面和歌词之间切换。
-- 歌词：LRC 解析、双语歌词、当前行高亮、自动滚动、手动滚动后暂停跟随、点击跳转、偏移调整、导入 LRC。
+- 歌词：沉浸式逐行高亮与上下行淡化、双语歌词、自动滚动、手动滚动后暂停跟随并显示“回到当前”、点击跳转；悬浮工具栏提供在线搜索和偏移滑杆，触摸歌词区域时显示、3 秒无操作后隐藏。无歌词时可导入本地 LRC。
+- 在线歌词：暗色搜索页、自动带入当前歌曲信息、LRC 格式过滤、结果预览后再应用、加载更多（MiniLyrics / `MLProtocol`，与电脑版同一歌词源）。
 - 后台播放：AVSession 系统播控、锁屏信息、耳机按键、`AUDIO_PLAYBACK` 后台长任务、音频中断处理。
 - 状态恢复：重新打开应用后恢复播放队列、当前歌曲、进度、播放模式和音量。
 
@@ -41,9 +42,10 @@ export NODE_HOME=/Applications/DevEco-Studio.app/Contents/tools/node
 | `entry/src/main/ets/entryability/` | 应用入口，初始化数据库与播放器 |
 | `ets/model/` | 歌曲、歌单、歌词、播放器状态的数据结构 |
 | `ets/db/` | RelationalStore 数据库与各仓储 |
-| `ets/service/` | 播放、媒体会话、导入、封面、歌词、后台任务 |
+| `ets/service/` | 播放、媒体会话、导入、封面、歌词、在线歌词搜索、后台任务 |
+| `ets/protocol/` | MiniLyrics 在线歌词协议（MBXML、V1 包、搜索客户端） |
 | `ets/components/` | 列表行、迷你播放器、封面、歌词面板、对话框 |
-| `ets/pages/` | 首页、播放页、专辑/艺术家页、歌单页、队列页、添加到歌单页 |
+| `ets/pages/` | 首页、播放页、专辑/艺术家页、歌单页、队列页、添加到歌单页、歌词搜索页 |
 
 ## 数据与文件
 

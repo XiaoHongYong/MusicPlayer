@@ -92,9 +92,12 @@ export class ImportService {
 
       const stat: fs.Stat = fs.statSync(copiedPath);
       const metadata = await ImportService.readMetadata(copiedPath);
-      const title: string = metadata.title.length > 0 ? metadata.title : ImportService.titleFromFile(baseName);
-      const artist: string = metadata.artist;
-      const album: string = metadata.album;
+      // 回退补齐后，所有展示字段统一再转一次（URI 解码等）
+      const title: string = Format.normalizeMetaText(
+        metadata.title.length > 0 ? metadata.title : ImportService.titleFromFile(baseName));
+      const artist: string = Format.normalizeMetaText(metadata.artist);
+      const album: string = Format.normalizeMetaText(metadata.album);
+      const albumArtist: string = Format.normalizeMetaText(metadata.albumArtist);
 
       const duplicate: Track | null = await TrackRepository.findDuplicate(uri, stat.size, title, artist);
       if (duplicate !== null) {
@@ -113,7 +116,7 @@ export class ImportService {
       track.title = title;
       track.artist = artist;
       track.album = album;
-      track.albumArtist = metadata.albumArtist;
+      track.albumArtist = albumArtist;
       track.duration = metadata.duration;
       track.filePath = copiedPath;
       track.sourceUri = uri;
@@ -146,6 +149,11 @@ export class ImportService {
     return dot > 0 ? name.substring(0, dot) : name;
   }
 
+  /** 从 AVMetadata 取字符串字段并做统一转换。 */
+  private static metaText(value: string | undefined): string {
+    return Format.normalizeMetaText(value === undefined ? '' : value);
+  }
+
   private static deleteQuietly(path: string): void {
     try {
       if (fs.accessSync(path)) {
@@ -164,10 +172,17 @@ export class ImportService {
     try {
       extractor.fdSrc = { fd: file.fd, offset: 0, length: stat.size };
       const metadata = await extractor.fetchMetadata();
-      result.title = metadata.title === undefined ? '' : metadata.title.trim();
-      result.artist = metadata.artist === undefined ? '' : metadata.artist.trim();
-      result.album = metadata.album === undefined ? '' : metadata.album.trim();
-      result.albumArtist = metadata.albumArtist === undefined ? '' : metadata.albumArtist.trim();
+      result.title = ImportService.metaText(metadata.title);
+      result.artist = ImportService.metaText(metadata.artist);
+      result.album = ImportService.metaText(metadata.album);
+      result.albumArtist = ImportService.metaText(metadata.albumArtist);
+      // artist 缺失时用 author / albumArtist 兜底，同样走统一转换
+      if (result.artist.length === 0) {
+        result.artist = ImportService.metaText(metadata.author);
+      }
+      if (result.artist.length === 0) {
+        result.artist = result.albumArtist;
+      }
       const durationText: string = metadata.duration === undefined ? '0' : metadata.duration;
       const duration: number = parseInt(durationText, 10);
       result.duration = Number.isNaN(duration) ? 0 : duration;
