@@ -1,4 +1,4 @@
-import { promptAction, router } from '@kit.ArkUI';
+import { promptAction, router, window } from '@kit.ArkUI';
 import { AppContext } from '../common/AppContext';
 import { Format } from '../common/Format';
 import { SystemBars } from '../common/SystemBars';
@@ -45,6 +45,7 @@ struct Index {
   @State searchArtists: ArtistInfo[] = [];
   @State importing: boolean = false;
   @State importMessage: string = '';
+  @State miniPlayerShift: number = 0;
 
   private songLoading: boolean = false;
   private songReloadPending: boolean = false;
@@ -54,6 +55,7 @@ struct Index {
     const current: PlayerSnapshot = this.player;
     const currentId: string = current.track === null ? '' : current.track.id;
     const nextId: string = snapshot.track === null ? '' : snapshot.track.id;
+    const miniChanged: boolean = (current.track === null) !== (snapshot.track === null);
     if (currentId === nextId && current.status === snapshot.status &&
       current.shuffle === snapshot.shuffle && current.repeatMode === snapshot.repeatMode &&
       current.favorite === snapshot.favorite && current.queueLength === snapshot.queueLength &&
@@ -61,6 +63,9 @@ struct Index {
       return;
     }
     this.player = snapshot;
+    if (miniChanged) {
+      SystemBars.applyLibrary(snapshot.track !== null);
+    }
   };
 
   private libraryListener: () => void = () => {
@@ -82,12 +87,34 @@ struct Index {
   aboutToAppear(): void {
     PlayerService.get().subscribe(this.playerListener);
     LibraryEvents.subscribe(this.libraryListener);
-    SystemBars.applyTheme();
+    SystemBars.applyLibrary(this.player.track !== null);
+    this.updateMiniPlayerShift();
     this.init();
   }
 
   onPageShow(): void {
-    SystemBars.applyTheme();
+    SystemBars.applyLibrary(this.player.track !== null);
+    this.updateMiniPlayerShift();
+  }
+
+  /**
+   * 手势导航时把迷你播控内容下移到导航条区域，只给底部手势条留出小间距；三键导航则不下移。
+   */
+  private async updateMiniPlayerShift(): Promise<void> {
+    try {
+      const win: window.Window = await window.getLastWindow(AppContext.get());
+      const bottomPx: number = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM).bottomRect.height;
+      const indicatorPx: number =
+        win.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR).bottomRect.height;
+      const gesturePx: number =
+        win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM_GESTURE).bottomRect.height;
+      const reservedPx: number = Math.max(bottomPx, indicatorPx, gesturePx);
+      const reservedVp: number = px2vp(reservedPx);
+      const hasGestureBar: boolean = indicatorPx > 0 || gesturePx > 0;
+      this.miniPlayerShift = hasGestureBar ? Math.max(0, reservedVp - 8) : 0;
+    } catch (error) {
+      this.miniPlayerShift = 0;
+    }
   }
 
   aboutToDisappear(): void {
@@ -881,6 +908,17 @@ struct Index {
   }
 
   @Builder
+  miniPlayerBar() {
+    MiniPlayer({
+      snapshot: this.player,
+      contentShift: this.miniPlayerShift,
+      onOpen: () => {
+        router.pushUrl({ url: 'pages/NowPlaying' });
+      }
+    })
+  }
+
+  @Builder
   importOverlay() {
     Column({ space: 12 }) {
       LoadingProgress()
@@ -947,14 +985,12 @@ struct Index {
 
         if (this.player.track !== null) {
           Column() {
-            MiniPlayer({
-              snapshot: this.player,
-              onOpen: () => {
-                router.pushUrl({ url: 'pages/NowPlaying' });
-              }
-            })
+            this.miniPlayerBar()
           }
-          .padding({ left: 12, right: 12, bottom: 8 })
+          .width('100%')
+          .backgroundColor('#FF12141A')
+          .clip(false)
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
         }
       }
       .width('100%')
@@ -967,5 +1003,6 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+    .backgroundColor($r('app.color.page_background'))
   }
 }

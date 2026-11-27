@@ -17,31 +17,41 @@ export class SystemBars {
 
   static async applyTheme(): Promise<void> {
     const dark: boolean = SystemBars.isDarkMode();
-    await SystemBars.apply(
-      dark ? '#FF0E0F13' : '#FFF6F6F9',
-      dark ? '#FFF2F3F5' : '#FF17181C'
-    );
+    const page: string = dark ? '#FF0E0F13' : '#FFF6F6F9';
+    const content: string = dark ? '#FFF2F3F5' : '#FF17181C';
+    await SystemBars.applyBars(page, content, page, content, page);
+  }
+
+  /** 曲库页：有迷你播控时让底部导航栏透明，露出应用自己的播控背景。 */
+  static async applyLibrary(hasMiniPlayer: boolean): Promise<void> {
+    const dark: boolean = SystemBars.isDarkMode();
+    const page: string = dark ? '#FF0E0F13' : '#FFF6F6F9';
+    const content: string = dark ? '#FFF2F3F5' : '#FF17181C';
+    const nav: string = hasMiniPlayer ? '#00000000' : page;
+    const navContent: string = hasMiniPlayer ? '#FFFFFFFF' : content;
+    const windowBg: string = hasMiniPlayer ? '#FF12141A' : page;
+    await SystemBars.applyBars(page, content, nav, navContent, windowBg);
   }
 
   static async applyNowPlaying(): Promise<void> {
-    await SystemBars.apply('#FF07080C', '#FFFFFFFF');
+    await SystemBars.applyBars('#FF07080C', '#FFFFFFFF', '#FF07080C', '#FFFFFFFF', '#FF07080C');
   }
 
-  private static async apply(background: string, content: string): Promise<void> {
+  private static async applyBars(statusBg: string, statusContent: string, navBg: string,
+    navContent: string, windowBg: string): Promise<void> {
     SystemBars.requestId++;
     const id: number = SystemBars.requestId;
     try {
       const win: window.Window = await window.getLastWindow(AppContext.get());
-      // 页面快速切换时，只让最后一次请求生效。
       if (id !== SystemBars.requestId) {
         return;
       }
-      win.setWindowBackgroundColor(background);
+      win.setWindowBackgroundColor(windowBg);
       await win.setWindowSystemBarProperties({
-        statusBarColor: background,
-        statusBarContentColor: content,
-        navigationBarColor: background,
-        navigationBarContentColor: content
+        statusBarColor: statusBg,
+        statusBarContentColor: statusContent,
+        navigationBarColor: navBg,
+        navigationBarContentColor: navContent
       });
     } catch (error) {
       Logger.warn(TAG, `apply system bars failed: ${JSON.stringify(error)}`);
