@@ -125,6 +125,26 @@ def current_commit_short() -> str:
     return git("log", "-1", "--format=%H")[:7]
 
 
+def tag_target_commit(tag: str, remote: Optional[str] = None) -> str:
+    """Tag 所指向的 commit（annotated tag 取 peel 后的 commit，非 tag 对象本身）。"""
+    if remote is None:
+        return git("rev-list", "-n", "1", tag)
+    peeled = run(
+        ["git", "ls-remote", "--tags", remote, f"refs/tags/{tag}^{{}}"],
+        check=False,
+    )
+    for ln in (peeled.stdout or "").splitlines():
+        if ln.strip():
+            return ln.split()[0]
+    plain = run(
+        ["git", "ls-remote", "--tags", remote, f"refs/tags/{tag}"], check=False
+    )
+    for ln in (plain.stdout or "").splitlines():
+        if ln.strip() and not ln.endswith("^{}"):
+            return ln.split()[0]
+    die(f"Tag {tag} not found on remote {remote}")
+
+
 def resolve_version(explicit: Optional[str] = None) -> Tuple[str, str, str]:
     """Return (version, tag, commit_short)."""
     if explicit:
@@ -615,8 +635,8 @@ def ensure_tag_and_push(version: str, tag: str, commit: str, hosts: Sequence[str
             ln for ln in (remote_has.stdout or "").splitlines() if ln.strip()
         ]
         if remote_lines:
-            remote_sha = remote_lines[0].split()[0]
-            local_sha = git("rev-list", "-n", "1", tag)
+            remote_sha = tag_target_commit(tag, remote)
+            local_sha = tag_target_commit(tag)
             if remote_sha[:7] != local_sha[:7] and remote_sha != local_sha:
                 die(
                     f"Remote {remote} already has {tag} at {remote_sha[:7]}, "

@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "鸿蒙原生音乐播放器"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "音乐播放器主入口"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "音乐播放器"
+    }
+  ]
+}

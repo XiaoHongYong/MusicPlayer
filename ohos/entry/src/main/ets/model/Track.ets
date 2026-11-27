@@ -1,0 +1,69 @@
+/**
+ * 媒体库中的一首歌曲。封面使用应用沙箱内的缩略图文件路径。
+ */
+export class Track {
+  id: string = '';
+  title: string = '';
+  artist: string = '';
+  album: string = '';
+  albumArtist: string = '';
+  duration: number = 0;
+  filePath: string = '';
+  sourceUri: string = '';
+  fileSize: number = 0;
+  coverPath: string = '';
+  favorite: boolean = false;
+  rating: number = 0;
+  playCount: number = 0;
+  lastPlayed: number = 0;
+  addedAt: number = 0;
+  trackNo: number = 0;
+  missing: boolean = false;
+}
+
+export function trackTitle(track: Track): string {
+  return track.title.length > 0 ? track.title : '未知歌曲';
+}
+
+export function trackArtist(track: Track): string {
+  return track.artist.length > 0 ? track.artist : '未知艺术家';
+}
+
+export function trackAlbum(track: Track): string {
+  return track.album.length > 0 ? track.album : '未知专辑';
+}
+
+export class AlbumInfo {
+  name: string = '';
+  artist: string = '';
+  trackCount: number = 0;
+  coverPath: string = '';
+  duration: number = 0;
+}
+
+export class ArtistInfo {
+  name: string = '';
+  trackCount: number = 0;
+  coverPath: string = '';
+}
+
+export class PlaylistInfo {
+  id: string = '';
+  name: string = '';
+  trackCount: number = 0;
+  coverPath: string = '';
+  createdAt: number = 0;
+  updatedAt: number = 0;
+}
+
+export class PlayHistoryEntry {
+  track: Track = new Track();
+  playedAt: number = 0;
+}
+
+export enum TrackSort {
+  TITLE = 'title',
+  ARTIST = 'artist',
+  ADDED = 'added',
+  ALBUM = 'album'
+}

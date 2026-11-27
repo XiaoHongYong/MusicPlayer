@@ -1,0 +1,116 @@
+import { relationalStore } from '@kit.ArkData';
+import { common } from '@kit.AbilityKit';
+import { Logger } from '../common/Logger';
+
+const TAG = 'MusicDatabase';
+
+const CREATE_TRACKS = `
+CREATE TABLE IF NOT EXISTS tracks (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL DEFAULT '',
+  artist TEXT NOT NULL DEFAULT '',
+  album TEXT NOT NULL DEFAULT '',
+  album_artist TEXT NOT NULL DEFAULT '',
+  duration INTEGER NOT NULL DEFAULT 0,
+  file_path TEXT NOT NULL DEFAULT '',
+  source_uri TEXT NOT NULL DEFAULT '',
+  file_size INTEGER NOT NULL DEFAULT 0,
+  cover_path TEXT NOT NULL DEFAULT '',
+  favorite INTEGER NOT NULL DEFAULT 0,
+  rating INTEGER NOT NULL DEFAULT 0,
+  play_count INTEGER NOT NULL DEFAULT 0,
+  last_played INTEGER NOT NULL DEFAULT 0,
+  added_at INTEGER NOT NULL DEFAULT 0,
+  track_no INTEGER NOT NULL DEFAULT 0,
+  missing INTEGER NOT NULL DEFAULT 0
+)`;
+
+const CREATE_TRACK_INDICES = [
+  'CREATE INDEX IF NOT EXISTS idx_tracks_title ON tracks(title)',
+  'CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist)',
+  'CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album)',
+  'CREATE INDEX IF NOT EXISTS idx_tracks_favorite ON tracks(favorite)',
+  'CREATE INDEX IF NOT EXISTS idx_tracks_last_played ON tracks(last_played)',
+  'CREATE INDEX IF NOT EXISTS idx_tracks_added_at ON tracks(added_at)'
+];
+
+const CREATE_PLAYLISTS = `
+CREATE TABLE IF NOT EXISTS playlists (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL DEFAULT 0
+)`;
+
+const CREATE_PLAYLIST_TRACKS = `
+CREATE TABLE IF NOT EXISTS playlist_tracks (
+  playlist_id TEXT NOT NULL,
+  track_id TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  added_at INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (playlist_id, track_id)
+)`;
+
+const CREATE_HISTORY = `
+CREATE TABLE IF NOT EXISTS play_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  track_id TEXT NOT NULL,
+  played_at INTEGER NOT NULL DEFAULT 0,
+  duration_played INTEGER NOT NULL DEFAULT 0
+)`;
+
+const CREATE_LYRICS = `
+CREATE TABLE IF NOT EXISTS lyrics (
+  track_id TEXT PRIMARY KEY,
+  content TEXT NOT NULL DEFAULT '',
+  offset_ms INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'local',
+  updated_at INTEGER NOT NULL DEFAULT 0
+)`;
+
+const CREATE_APP_STATE = `
+CREATE TABLE IF NOT EXISTS app_state (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL DEFAULT ''
+)`;
+
+/**
+ * RelationalStore 的初始化入口。所有仓储方法都在使用前调用 ready()。
+ */
+export class MusicDatabase {
+  private static store: relationalStore.RdbStore | null = null;
+  private static initPromise: Promise<void> | null = null;
+
+  static ready(context: common.UIAbilityContext): Promise<void> {
+    if (MusicDatabase.initPromise === null) {
+      MusicDatabase.initPromise = MusicDatabase.doInit(context);
+    }
+    return MusicDatabase.initPromise;
+  }
+
+  private static async doInit(context: common.UIAbilityContext): Promise<void> {
+    const config: relationalStore.StoreConfig = {
+      name: 'music_library.db',
+      securityLevel: relationalStore.SecurityLevel.S1
+    };
+    const store = await relationalStore.getRdbStore(context, config);
+    await store.executeSql(CREATE_TRACKS);
+    for (const sql of CREATE_TRACK_INDICES) {
+      await store.executeSql(sql);
+    }
+    await store.executeSql(CREATE_PLAYLISTS);
+    await store.executeSql(CREATE_PLAYLIST_TRACKS);
+    await store.executeSql(CREATE_HISTORY);
+    await store.executeSql(CREATE_LYRICS);
+    await store.executeSql(CREATE_APP_STATE);
+    MusicDatabase.store = store;
+    Logger.info(TAG, 'Database initialized');
+  }
+
+  static storeOrThrow(): relationalStore.RdbStore {
+    if (MusicDatabase.store === null) {
+      throw new Error('MusicDatabase is not ready');
+    }
+    return MusicDatabase.store;
+  }
+}

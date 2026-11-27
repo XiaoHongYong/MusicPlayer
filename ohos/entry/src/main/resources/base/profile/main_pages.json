@@ -1,0 +1,10 @@
+{
+  "src": [
+    "pages/Index",
+    "pages/NowPlaying",
+    "pages/CollectionPage",
+    "pages/PlaylistPage",
+    "pages/QueuePage",
+    "pages/AddToPlaylistPage"
+  ]
+}

@@ -1,0 +1,496 @@
+import { router } from '@kit.ArkUI';
+import { ApplicationStateChangeCallback } from '@kit.AbilityKit';
+import { AppContext } from '../common/AppContext';
+import { Format } from '../common/Format';
+import { SystemBars } from '../common/SystemBars';
+import { CoverPalette, PlayerListener, PlayerSnapshot, PlayerStatus, RepeatMode } from '../model/PlayerTypes';
+import { trackAlbum, trackArtist, trackTitle } from '../model/Track';
+import { PlayerService } from '../service/PlayerService';
+import { CoverService } from '../service/CoverService';
+import { CoverImage } from '../components/CoverImage';
+import { LyricsPanel } from '../components/LyricsPanel';
+import { AppIcon, HeartIcon, QueueIcon } from '../components/Icons';
+
+const RATING_STARS: number[] = [1, 2, 3, 4, 5];
+
+class PlayerAppStateCallback extends ApplicationStateChangeCallback {
+  onForeground: () => void = () => {};
+  onBackground: () => void = () => {};
+
+  onApplicationForeground(): void {
+    this.onForeground();
+  }
+
+  onApplicationBackground(): void {
+    this.onBackground();
+  }
+}
+
+@Entry
+@Component
+struct NowPlaying {
+  @State snapshot: PlayerSnapshot = PlayerService.get().snapshot();
+  @State palette: CoverPalette = CoverPalette.defaults();
+  @State coverScale: number = 1.0;
+  @State coverSize: number = 270;
+  @State glow: number = 0.45;
+  @State showLyrics: boolean = false;
+  @State dragging: boolean = false;
+  @State dragValue: number = 0;
+
+  private listener: PlayerListener = (snapshot: PlayerSnapshot) => {
+    this.onSnapshot(snapshot);
+  };
+  private breathTimer: number = -1;
+  private glowTimer: number = -1;
+  private lastTrackId: string = '';
+  private pageVisible: boolean = true;
+  private appForeground: boolean = true;
+  private appStateCallback: PlayerAppStateCallback = new PlayerAppStateCallback();
+
+  aboutToAppear(): void {
+    PlayerService.get().subscribe(this.listener);
+    this.onSnapshot(PlayerService.get().snapshot());
+    this.appStateCallback.onForeground = () => {
+      this.appForeground = true;
+      this.updateAnimationState();
+    };
+    this.appStateCallback.onBackground = () => {
+      this.appForeground = false;
+      this.stopAnimations();
+    };
+    AppContext.get().getApplicationContext().on('applicationStateChange', this.appStateCallback);
+    SystemBars.applyNowPlaying();
+  }
+
+  aboutToDisappear(): void {
+    PlayerService.get().unsubscribe(this.listener);
+    this.stopAnimations();
+    AppContext.get().getApplicationContext().off('applicationStateChange', this.appStateCallback);
+    SystemBars.applyTheme();
+  }
+
+  onPageShow(): void {
+    this.pageVisible = true;
+    this.updateAnimationState();
+    SystemBars.applyNowPlaying();
+  }
+
+  onPageHide(): void {
+    this.pageVisible = false;
+    this.stopAnimations();
+    SystemBars.applyTheme();
+  }
+
+  private updateAnimationState(): void {
+    if (this.snapshot.status === PlayerStatus.PLAYING && this.pageVisible && this.appForeground) {
+      this.startAnimations();
+    } else {
+      this.stopAnimations();
+    }
+  }
+
+  private onSnapshot(snapshot: PlayerSnapshot): void {
+    const trackChanged: boolean = snapshot.track !== null && snapshot.track.id !== this.lastTrackId;
+    this.snapshot = snapshot;
+    if (trackChanged) {
+      this.lastTrackId = snapshot.track === null ? '' : snapshot.track.id;
+      this.loadPalette();
+    }
+    this.updateAnimationState();
+  }
+
+  private async loadPalette(): Promise<void> {
+    const track = this.snapshot.track;
+    if (track === null) {
+      this.palette = CoverPalette.defaults();
+      return;
+    }
+    const coverPath: string = track.coverPath;
+    const palette: CoverPalette = await CoverService.palette(coverPath);
+    const current = this.snapshot.track;
+    if (current !== null && current.coverPath === coverPath) {
+      this.palette = palette;
+    }
+  }
+
+  private startAnimations(): void {
+    if (this.breathTimer === -1) {
+      this.breathTimer = setInterval(() => {
+        animateTo({ duration: 3800, curve: Curve.EaseInOut }, () => {
+          this.coverScale = this.coverScale > 1.01 ? 1.0 : 1.025;
+        });
+      }, 4200);
+    }
+    if (this.glowTimer === -1) {
+      this.glowTimer = setInterval(() => {
+        animateTo({ duration: 5000, curve: Curve.EaseInOut }, () => {
+          this.glow = this.glow > 0.5 ? 0.4 : 0.65;
+        });
+      }, 6000);
+    }
+  }
+
+  private stopAnimations(): void {
+    if (this.breathTimer !== -1) {
+      clearInterval(this.breathTimer);
+      this.breathTimer = -1;
+    }
+    if (this.glowTimer !== -1) {
+      clearInterval(this.glowTimer);
+      this.glowTimer = -1;
+    }
+    animateTo({ duration: 500, curve: Curve.EaseOut }, () => {
+      this.coverScale = 1.0;
+    });
+  }
+
+  private repeatLabel(): string {
+    switch (this.snapshot.repeatMode) {
+      case RepeatMode.ONE:
+        return '单曲循环';
+      case RepeatMode.OFF:
+        return '顺序播放';
+      default:
+        return '列表循环';
+    }
+  }
+
+  private repeatSource(): Resource {
+    switch (this.snapshot.repeatMode) {
+      case RepeatMode.ONE:
+        return $r('app.media.ic_repeat_one');
+      case RepeatMode.OFF:
+        return $r('app.media.ic_order');
+      default:
+        return $r('app.media.ic_repeat');
+    }
+  }
+
+  private toggleLyrics(): void {
+    animateTo({ duration: 220, curve: Curve.EaseInOut }, () => {
+      this.showLyrics = !this.showLyrics;
+    });
+  }
+
+  @Builder
+  backgroundView() {
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .linearGradient({
+          angle: 180,
+          colors: [[this.palette.primary, 0.0], [this.palette.secondary, 0.62], ['#07080C', 1.0]]
+        })
+      Circle()
+        .width(360)
+        .height(360)
+        .fill(this.palette.accent)
+        .opacity(this.glow * 0.32)
+        .blur(90)
+        .offset({ x: 80, y: -200 })
+      Circle()
+        .width(300)
+        .height(300)
+        .fill(this.palette.primary)
+        .opacity(this.glow * 0.4)
+        .blur(80)
+        .offset({ x: -120, y: 120 })
+    }
+    .width('100%')
+    .height('100%')
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+  }
+
+  @Builder
+  topBar() {
+    Row() {
+      AppIcon({
+        source: $r('app.media.ic_chevron_down'),
+        iconSize: 28,
+        color: '#E6FFFFFF',
+        label: '收起播放页',
+        hitSize: 44,
+        onTap: () => router.back()
+      })
+      Column({ space: 2 }) {
+        Text('正在播放')
+          .fontSize(11)
+          .fontColor('#80FFFFFF')
+        Text(this.snapshot.track === null ? '' : trackAlbum(this.snapshot.track))
+          .fontSize(13)
+          .fontColor('#E6FFFFFF')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .layoutWeight(1)
+      .height('100%')
+      .justifyContent(FlexAlign.Center)
+      .onClick(() => this.toggleLyrics())
+      .accessibilityText(this.showLyrics ? '显示封面' : '显示歌词')
+      QueueIcon({
+        iconSize: 28,
+        color: '#E6FFFFFF',
+        label: '播放队列',
+        hitSize: 48,
+        onTap: () => {
+          router.pushUrl({ url: 'pages/QueuePage' });
+        }
+      })
+    }
+    .width('100%')
+    .height(48)
+    .padding({ left: 11, right: 11 })
+  }
+
+  @Builder
+  coverView() {
+    Stack({ alignContent: Alignment.Center }) {
+      Circle()
+        .width(this.coverSize + 30)
+        .height(this.coverSize + 30)
+        .fill(this.palette.accent)
+        .opacity(this.glow * 0.35)
+        .blur(60)
+      Column() {
+        CoverImage({
+          path: this.snapshot.track === null ? '' : this.snapshot.track.coverPath,
+          coverSize: this.coverSize,
+          radius: 22
+        })
+      }
+      .scale({ x: this.coverScale, y: this.coverScale })
+      .shadow({ radius: 30, color: '#66000000', offsetY: 12 })
+      .transition(TransitionEffect.OPACITY.animation({ duration: 220 }))
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  lyricView() {
+    Column() {
+      LyricsPanel({
+        trackId: this.snapshot.track === null ? '' : this.snapshot.track.id,
+        playPosition: this.snapshot.position,
+        onSeek: (positionMs: number) => {
+          PlayerService.get().seek(positionMs);
+        }
+      })
+    }
+    .width('100%')
+    .height('100%')
+    .transition(TransitionEffect.OPACITY.animation({ duration: 220 }))
+  }
+
+  @Builder
+  infoView() {
+    Row({ space: 12 }) {
+      Column({ space: 5 }) {
+        Text(this.snapshot.track === null ? '未在播放' : trackTitle(this.snapshot.track))
+          .fontSize(22)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#FFFFFFFF')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+        Text(this.snapshot.track === null ? '' : trackArtist(this.snapshot.track))
+          .fontSize(14)
+          .fontColor('#B3FFFFFF')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+        Row({ space: 6 }) {
+          ForEach(RATING_STARS, (star: number) => {
+            AppIcon({
+              source: star <= this.snapshot.rating ?
+                $r('app.media.ic_star') : $r('app.media.ic_star_border'),
+              iconSize: 20,
+              color: star <= this.snapshot.rating ? '#FFD86B' : '#59FFFFFF',
+              label: `评分 ${star} 星`,
+              hitSize: 26,
+              onTap: () => {
+                const rating: number = star === this.snapshot.rating ? 0 : star;
+                PlayerService.get().setRating(rating).catch(() => {});
+              }
+            })
+          }, (star: number) => `${star}`)
+        }
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      HeartIcon({
+        filled: this.snapshot.favorite,
+        iconSize: 28,
+        color: this.snapshot.favorite ? '#FF6B8A' : '#E6FFFFFF',
+        label: this.snapshot.favorite ? '取消收藏' : '收藏',
+        hitSize: 48,
+        onTap: () => {
+          PlayerService.get().toggleFavorite().catch(() => {});
+        }
+      })
+    }
+    .width('100%')
+    .padding({ left: 19, right: 19, top: 10, bottom: 6 })
+  }
+
+  @Builder
+  progressView() {
+    Column({ space: 2 }) {
+      Slider({
+        value: this.dragging ? this.dragValue : this.snapshot.position,
+        min: 0,
+        max: Math.max(this.snapshot.duration, 1),
+        style: SliderStyle.OutSet
+      })
+        .selectedColor('#FFFFFFFF')
+        .trackColor('#33FFFFFF')
+        .blockColor('#FFFFFFFF')
+        .trackThickness(3)
+        .onChange((value: number, mode: SliderChangeMode) => {
+          if (mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving) {
+            this.dragging = true;
+            this.dragValue = value;
+          } else if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+            this.dragging = false;
+            PlayerService.get().seek(value);
+          }
+        })
+      Row() {
+        Text(Format.duration(this.dragging ? this.dragValue : this.snapshot.position))
+          .fontSize(11)
+          .fontColor('#B3FFFFFF')
+        Blank()
+        Text(Format.duration(this.snapshot.duration))
+          .fontSize(11)
+          .fontColor('#B3FFFFFF')
+      }
+      .width('100%')
+      .padding({ left: 4, right: 4 })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16 })
+  }
+
+  @Builder
+  previousButton() {
+    AppIcon({
+      source: $r('app.media.ic_skip_previous'),
+      iconSize: 34,
+      color: '#E6FFFFFF',
+      label: '上一首',
+      hitSize: 56,
+      onTap: () => {
+        PlayerService.get().previous().catch(() => {});
+      }
+    })
+  }
+
+  @Builder
+  nextButton() {
+    AppIcon({
+      source: $r('app.media.ic_skip_next'),
+      iconSize: 34,
+      color: '#E6FFFFFF',
+      label: '下一首',
+      hitSize: 56,
+      onTap: () => {
+        PlayerService.get().next().catch(() => {});
+      }
+    })
+  }
+
+  @Builder
+  playButton() {
+    Stack({ alignContent: Alignment.Center }) {
+      Circle()
+        .width(60)
+        .height(60)
+        .fill('#F5FFFFFF')
+      AppIcon({
+        source: this.snapshot.status === PlayerStatus.PLAYING ?
+          $r('app.media.ic_pause') : $r('app.media.ic_play'),
+        iconSize: 32,
+        color: '#17181C',
+        label: this.snapshot.status === PlayerStatus.PLAYING ? '暂停' : '播放',
+        hitSize: 60,
+        onTap: () => {
+          PlayerService.get().toggle().catch(() => {});
+        }
+      })
+    }
+    .width(60)
+    .height(60)
+  }
+
+  @Builder
+  controlsView() {
+    Row() {
+      AppIcon({
+        source: $r('app.media.ic_shuffle'),
+        iconSize: 28,
+        color: this.snapshot.shuffle ? '#FFFFFFFF' : '#66FFFFFF',
+        label: this.snapshot.shuffle ? '关闭随机播放' : '开启随机播放',
+        hitSize: 50,
+        onTap: () => {
+          PlayerService.get().toggleShuffle();
+        }
+      })
+      this.previousButton()
+      this.playButton()
+      this.nextButton()
+      AppIcon({
+        source: this.repeatSource(),
+        iconSize: 28,
+        color: this.snapshot.repeatMode === RepeatMode.OFF ? '#66FFFFFF' : '#FFFFFFFF',
+        label: `循环模式：${this.repeatLabel()}`,
+        hitSize: 50,
+        onTap: () => {
+          PlayerService.get().cycleRepeatMode();
+        }
+      })
+    }
+    .width('100%')
+    .justifyContent(FlexAlign.SpaceBetween)
+    .alignItems(VerticalAlign.Center)
+    .padding({ left: 16, right: 16, top: 6, bottom: 18 })
+  }
+
+  build() {
+    Stack() {
+      this.backgroundView()
+      Column() {
+        this.topBar()
+        Column() {
+          if (this.showLyrics) {
+            this.lyricView()
+          } else {
+            this.coverView()
+          }
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .onAreaChange((oldValue: Area, newValue: Area) => {
+          const width: number = Number(newValue.width);
+          const height: number = Number(newValue.height);
+          // 在上一个版本（封面最大 270、两侧留白 width-270）的基础上，把两侧留白缩小 1/3。
+          const preferred: number = Math.min(width - 47, (width + 540) / 3);
+          const target: number = Math.min(340, Math.max(120, Math.min(preferred, height - 24)));
+          if (Math.abs(target - this.coverSize) > 1) {
+            this.coverSize = target;
+          }
+        })
+        this.infoView()
+        this.progressView()
+        this.controlsView()
+      }
+      .width('100%')
+      .height('100%')
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor('#07080C')
+  }
+}

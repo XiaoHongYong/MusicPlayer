@@ -1,0 +1,56 @@
+{
+  "app": {
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "/Users/henry_xiao/.ohos/config/default_ohos_Zw2LKjU8W3c6PO9sM5NyFcw77v1Puj2_O3bbgCDyWgo=.cer",
+          "keyAlias": "debugKey",
+          "keyPassword": "00000019A913796F7DDA7A6A94D9A61127B42A437298BFAF77062FF57E0AB0672787F385741BA574A7",
+          "profile": "/Users/henry_xiao/.ohos/config/default_ohos_Zw2LKjU8W3c6PO9sM5NyFcw77v1Puj2_O3bbgCDyWgo=.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "/Users/henry_xiao/.ohos/config/default_ohos_Zw2LKjU8W3c6PO9sM5NyFcw77v1Puj2_O3bbgCDyWgo=.p12",
+          "storePassword": "00000019D39B897BB3DB4187A2FB30245F22DF1C8495BC851FF5E59FAB32311A580DB01DC3E4AA1474"
+        }
+      }
+    ],
+    "products": [
+      {
+        "name": "default",
+        "signingConfig": "default",
+        "compatibleSdkVersion": "5.0.0(12)",
+        "targetSdkVersion": "6.1.0(23)",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        }
+      }
+    ],
+    "buildModeSet": [
+      {
+        "name": "debug"
+      },
+      {
+        "name": "release"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "modelVersion": "6.1.0",
+  "description": "HarmonyOS native music player",
+  "dependencies": {
+  },
+  "devDependencies": {
+  }
+}

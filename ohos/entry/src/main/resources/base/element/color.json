@@ -1,0 +1,36 @@
+{
+  "color": [
+    {
+      "name": "start_window_background",
+      "value": "#FFF6F6F9"
+    },
+    {
+      "name": "page_background",
+      "value": "#FFF6F6F9"
+    },
+    {
+      "name": "card_background",
+      "value": "#FFFFFFFF"
+    },
+    {
+      "name": "text_primary",
+      "value": "#FF17181C"
+    },
+    {
+      "name": "text_secondary",
+      "value": "#FF737782"
+    },
+    {
+      "name": "divider",
+      "value": "#14000000"
+    },
+    {
+      "name": "accent",
+      "value": "#FF5A7BFF"
+    },
+    {
+      "name": "mini_player_background",
+      "value": "#F2FFFFFF"
+    }
+  ]
+}

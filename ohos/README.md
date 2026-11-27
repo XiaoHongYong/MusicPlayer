@@ -1,0 +1,61 @@
+# 鸿蒙原生音乐播放器（V1）
+
+对应产品文档：[docs/harmonyos-player.md](../docs/harmonyos-player.md)，本工程实现其中的 **V1：原生播放器基础版**。
+
+## 环境
+
+- DevEco Studio 6.1（本机验证使用）
+- HarmonyOS SDK API 23，工程 `compatibleSdkVersion` 为 5.0.0(12)
+- ArkTS / ArkUI，Stage 模型
+
+命令行构建：
+
+```bash
+export DEVECO_SDK_HOME=/Applications/DevEco-Studio.app/Contents/sdk
+export NODE_HOME=/Applications/DevEco-Studio.app/Contents/tools/node
+/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw assembleHap
+```
+
+输出：`entry/build/default/outputs/default/entry-default-unsigned.hap`。
+
+在真机或模拟器运行前，需要在 DevEco Studio 里配置签名（`build-profile.json5` 的 `signingConfigs`），然后安装 HAP。
+
+## 已实现功能
+
+- 本地音乐导入：系统音频选择器，复制到应用沙箱，读取标题、艺术家、专辑、时长和封面。
+- 曲库：歌曲 / 专辑 / 艺术家 / 歌单 / 收藏 / 最近（最近播放、最近添加）。
+- 搜索：歌曲、专辑、艺术家，查询直接走数据库。
+- 播放：播放、暂停、上一首、下一首、进度拖动；随机播放和循环模式（列表循环 / 单曲循环 / 顺序播放）是两个独立按钮。音量跟随系统媒体音量。
+- 播放队列：下一首播放、追加到队列、上移、下移、移除、清空。
+- 歌单：新建、重命名、删除、添加歌曲、移除歌曲、调整顺序。
+- 收藏与评分：列表长按菜单收藏，播放页收藏和五星评分。
+- 全屏播放页：封面呼吸、封面主色背景、柔和光晕；点击顶部“正在播放”文字在封面和歌词之间切换。
+- 歌词：LRC 解析、双语歌词、当前行高亮、自动滚动、手动滚动后暂停跟随、点击跳转、偏移调整、导入 LRC。
+- 后台播放：AVSession 系统播控、锁屏信息、耳机按键、`AUDIO_PLAYBACK` 后台长任务、音频中断处理。
+- 状态恢复：重新打开应用后恢复播放队列、当前歌曲、进度、播放模式和音量。
+
+## 目录
+
+| 路径 | 内容 |
+|---|---|
+| `entry/src/main/ets/entryability/` | 应用入口，初始化数据库与播放器 |
+| `ets/model/` | 歌曲、歌单、歌词、播放器状态的数据结构 |
+| `ets/db/` | RelationalStore 数据库与各仓储 |
+| `ets/service/` | 播放、媒体会话、导入、封面、歌词、后台任务 |
+| `ets/components/` | 列表行、迷你播放器、封面、歌词面板、对话框 |
+| `ets/pages/` | 首页、播放页、专辑/艺术家页、歌单页、队列页、添加到歌单页 |
+
+## 数据与文件
+
+- 数据库：`music_library.db`（应用沙箱），包含 `tracks`、`playlists`、`playlist_tracks`、`play_history`、`lyrics`、`app_state`。
+- 音频副本：`<filesDir>/music/`。
+- 封面缩略图：`<filesDir>/covers/`。
+- 播放队列和进度：`app_state` 表。
+
+## 已知限制
+
+- 电脑端媒体库同步尚未实现，按产品文档属于 V3。
+- 逐字歌词、系统桌面歌词、AVSession 歌词字段的完整展示属于 V2/V3 增强；V1 已向 AVSession 提供 `lyric` 和当前行 `singleLyricText`。
+- 音频格式能否播放取决于设备系统解码能力，正式发布前需要在目标机型验证 MP3、FLAC、WAV、M4A、OGG。
+- 曲库按页加载（每页 200 首），搜索有结果条数上限；“播放全部”会把全部歌曲装入播放队列。
+- 暂无设置页；主题跟随系统深浅色（播放页使用封面主色的深色呈现）。
