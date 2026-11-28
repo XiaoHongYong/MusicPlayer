@@ -6,6 +6,8 @@
     "pages/PlaylistPage",
     "pages/QueuePage",
     "pages/AddToPlaylistPage",
-    "pages/LyricSearchPage"
+    "pages/LyricSearchPage",
+    "pages/SyncPage",
+    "pages/SettingsPage"
   ]
 }

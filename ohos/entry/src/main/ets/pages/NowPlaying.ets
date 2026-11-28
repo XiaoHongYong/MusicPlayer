@@ -9,6 +9,7 @@ import { PlayerService } from '../service/PlayerService';
 import { CoverService } from '../service/CoverService';
 import { CoverImage } from '../components/CoverImage';
 import { LyricsPanel } from '../components/LyricsPanel';
+import { AppSideMenu, SideMenuPage } from '../components/AppSideMenu';
 import { AppIcon, HeartIcon, QueueIcon } from '../components/Icons';
 
 const RATING_STARS: number[] = [1, 2, 3, 4, 5];
@@ -38,6 +39,8 @@ struct NowPlaying {
   @State dragging: boolean = false;
   @State dragValue: number = 0;
   @State lyricsReloadToken: number = 0;
+  @State menuOpen: boolean = false;
+  private readonly menuPage: SideMenuPage = 'nowPlaying';
 
   private listener: PlayerListener = (snapshot: PlayerSnapshot) => {
     this.onSnapshot(snapshot);
@@ -195,12 +198,14 @@ struct NowPlaying {
   topBar() {
     Row() {
       AppIcon({
-        source: $r('app.media.ic_chevron_down'),
-        iconSize: 28,
+        source: $r('app.media.ic_menu'),
+        iconSize: 26,
         color: '#E6FFFFFF',
-        label: '收起播放页',
+        label: '打开菜单',
         hitSize: 44,
-        onTap: () => router.back()
+        onTap: () => {
+          this.menuOpen = true;
+        }
       })
       Column({ space: 2 }) {
         Text('正在播放')
@@ -478,6 +483,11 @@ struct NowPlaying {
       }
       .width('100%')
       .height('100%')
+
+      AppSideMenu({
+        open: $menuOpen,
+        current: this.menuPage
+      })
     }
     .width('100%')
     .height('100%')

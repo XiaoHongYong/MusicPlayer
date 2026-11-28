@@ -15,6 +15,8 @@ import { SongRow } from '../components/SongRow';
 import { MiniPlayer } from '../components/MiniPlayer';
 import { CoverImage } from '../components/CoverImage';
 import { PlaylistNameDialog } from '../components/PlaylistNameDialog';
+import { AppSideMenu, SideMenuPage } from '../components/AppSideMenu';
+import { AppIcon } from '../components/Icons';
 
 const PAGE_SIZE: number = 200;
 const TAB_SONGS: number = 0;
@@ -46,6 +48,8 @@ struct Index {
   @State importing: boolean = false;
   @State importMessage: string = '';
   @State miniPlayerShift: number = 0;
+  @State menuOpen: boolean = false;
+  private readonly menuPage: SideMenuPage = 'library';
 
   private songLoading: boolean = false;
   private songReloadPending: boolean = false;
@@ -403,7 +407,17 @@ struct Index {
 
   @Builder
   headerView() {
-    Row() {
+    Row({ space: 8 }) {
+      AppIcon({
+        source: $r('app.media.ic_menu'),
+        iconSize: 26,
+        color: $r('app.color.text_primary'),
+        label: '打开菜单',
+        hitSize: 44,
+        onTap: () => {
+          this.menuOpen = true;
+        }
+      })
       Column({ space: 2 }) {
         Text('音乐库')
           .fontSize(26)
@@ -427,7 +441,8 @@ struct Index {
         })
     }
     .width('100%')
-    .padding({ left: 20, right: 16, top: 14, bottom: 6 })
+    .padding({ left: 8, right: 16, top: 10, bottom: 6 })
+    .alignItems(VerticalAlign.Center)
   }
 
   @Builder
@@ -1000,6 +1015,11 @@ struct Index {
       if (this.importing) {
         this.importOverlay()
       }
+
+      AppSideMenu({
+        open: $menuOpen,
+        current: this.menuPage
+      })
     }
     .width('100%')
     .height('100%')

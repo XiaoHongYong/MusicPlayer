@@ -30,6 +30,7 @@ export NODE_HOME=/Applications/DevEco-Studio.app/Contents/tools/node
 - 歌单：新建、重命名、删除、添加歌曲、移除歌曲、调整顺序。
 - 收藏与评分：列表长按菜单收藏，播放页收藏和五星评分。
 - 全屏播放页：封面呼吸、封面主色背景、柔和光晕；点击顶部“正在播放”文字在封面和歌词之间切换。
+- 统一侧滑菜单：播放页与媒体库左上角打开，含媒体库、正在播放、同步、设置。
 - 歌词：沉浸式逐行高亮与上下行淡化、双语歌词、自动滚动、手动滚动后暂停跟随并显示“回到当前”、点击跳转；悬浮工具栏提供在线搜索和偏移滑杆，触摸歌词区域时显示、3 秒无操作后隐藏。无歌词时可导入本地 LRC。
 - 在线歌词：暗色搜索页、自动带入当前歌曲信息、LRC 格式过滤、结果预览后再应用、加载更多（MiniLyrics / `MLProtocol`，与电脑版同一歌词源）。
 - 后台播放：AVSession 系统播控、锁屏信息、耳机按键、`AUDIO_PLAYBACK` 后台长任务、音频中断处理。
@@ -44,8 +45,8 @@ export NODE_HOME=/Applications/DevEco-Studio.app/Contents/tools/node
 | `ets/db/` | RelationalStore 数据库与各仓储 |
 | `ets/service/` | 播放、媒体会话、导入、封面、歌词、在线歌词搜索、后台任务 |
 | `ets/protocol/` | MiniLyrics 在线歌词协议（MBXML、V1 包、搜索客户端） |
-| `ets/components/` | 列表行、迷你播放器、封面、歌词面板、对话框 |
-| `ets/pages/` | 首页、播放页、专辑/艺术家页、歌单页、队列页、添加到歌单页、歌词搜索页 |
+| `ets/components/` | 列表行、迷你播放器、封面、歌词面板、侧滑菜单、对话框 |
+| `ets/pages/` | 首页、播放页、专辑/艺术家页、歌单页、队列页、添加到歌单页、歌词搜索页、同步页、设置页 |
 
 ## 数据与文件
 
@@ -60,4 +61,4 @@ export NODE_HOME=/Applications/DevEco-Studio.app/Contents/tools/node
 - 逐字歌词、系统桌面歌词、AVSession 歌词字段的完整展示属于 V2/V3 增强；V1 已向 AVSession 提供 `lyric` 和当前行 `singleLyricText`。
 - 音频格式能否播放取决于设备系统解码能力，正式发布前需要在目标机型验证 MP3、FLAC、WAV、M4A、OGG。
 - 曲库按页加载（每页 200 首），搜索有结果条数上限；“播放全部”会把全部歌曲装入播放队列。
-- 暂无设置页；主题跟随系统深浅色（播放页使用封面主色的深色呈现）。
+- 同步页、设置页目前为占位；主题跟随系统深浅色（播放页使用封面主色的深色呈现）。
