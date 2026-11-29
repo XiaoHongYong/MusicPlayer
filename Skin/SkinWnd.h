@@ -12,6 +12,7 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include "UIObject.h"
 #include "SkinToolTip.h"
 #include "SkinContainer.h"
@@ -22,6 +23,7 @@ class CSkinWnd;
 class CSkinFactory;
 class CSkinContainer;
 class CSFImage;
+class CSkinScrollTextClock;
 
 
 #define UIOBJ_ID_BEGIN_ALLOC 0xFFFFF
@@ -168,6 +170,8 @@ public:
     void unregisterTimerObject(CUIObject *pObj);
     void unregisterTimerObject(CUIObject *pObj, int nTimerId);
     int registerTimerObject(CUIObject *pObj, int nTimeDuration);
+
+    CSkinScrollTextClock &scrollTextClock() { return *m_scrollTextClock; }
 
     void registerHandleContextMenuCmd(CUIObject *pObj) { m_pUIObjHandleContextMenuCmd = pObj; }
 
@@ -518,6 +522,9 @@ protected:
 
     typedef map<int, TIMER_OBJECT>    MAP_TIMER_OBJS;
     MAP_TIMER_OBJS              m_mapTimerObjs;
+
+    // 窗口内 ScrollText 共用 ping-pong 时钟（见 CSkinScrollTextClock）
+    std::unique_ptr<CSkinScrollTextClock> m_scrollTextClock;
 
 
     // root skin uiobject container

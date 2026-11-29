@@ -1,5 +1,6 @@
 ﻿#include "Skin.h"
 #include "SkinScrollText.h"
+#include <algorithm>
 
 
 #define TIMER_SPAN_SCROLL   30
@@ -7,11 +8,171 @@
 
 UIOBJECT_CLASS_NAME_IMP(CSkinScrollText, "ScrollText")
 
-CSkinScrollText::CSkinScrollText() {
-    m_nTimerIDScroll = 0;
-    m_nPosScroll = WIDTH_TXT_STILL;
-    m_nWidthText = 0;
+void CSkinScrollTextClock::attachSkin(CSkinWnd *pSkin, int nTimerId) {
+    m_pSkin = pSkin;
+    m_nTimerId = nTimerId;
+}
+
+bool CSkinScrollTextClock::isActiveMember(CSkinScrollText *p) const {
+    return p && p->m_nMaxScroll > 0 && p->isVisible() && p->isParentVisible();
+}
+
+int CSkinScrollTextClock::calcMaxTravel() const {
+    int nMax = 0;
+    for (CSkinScrollText *p : m_members) {
+        if (isActiveMember(p) && p->m_nMaxScroll > nMax) {
+            nMax = p->m_nMaxScroll;
+        }
+    }
+    return nMax;
+}
+
+void CSkinScrollTextClock::startTimer() {
+    if (m_bTimerOn || !m_pSkin) {
+        return;
+    }
+    m_pSkin->setTimer(m_nTimerId, TIMER_SPAN_SCROLL);
+    m_bTimerOn = true;
+}
+
+void CSkinScrollTextClock::stopTimer() {
+    if (!m_bTimerOn) {
+        return;
+    }
+    if (m_pSkin) {
+        m_pSkin->killTimer(m_nTimerId);
+    }
+    m_bTimerOn = false;
+}
+
+void CSkinScrollTextClock::stop() {
+    stopTimer();
+    m_members.clear();
+    m_nPos = 0;
     m_bToLeft = true;
+    m_nMaxTravel = 0;
+}
+
+void CSkinScrollTextClock::removeMember(CSkinScrollText *p) {
+    auto it = std::find(m_members.begin(), m_members.end(), p);
+    if (it == m_members.end()) {
+        return;
+    }
+    m_members.erase(it);
+    if (p) {
+        p->m_nMaxScroll = 0;
+    }
+    m_nMaxTravel = calcMaxTravel();
+    if (m_nMaxTravel <= 0) {
+        stopTimer();
+        m_nPos = 0;
+        m_bToLeft = true;
+        return;
+    }
+    if (m_nPos > m_nMaxTravel + WIDTH_TXT_STILL) {
+        m_nPos = m_nMaxTravel + WIDTH_TXT_STILL;
+    }
+}
+
+void CSkinScrollTextClock::syncMember(CSkinScrollText *p, int nMaxScroll, bool bTextWidthChanged) {
+    if (!p) {
+        return;
+    }
+
+    auto it = std::find(m_members.begin(), m_members.end(), p);
+    bool bWasMember = (it != m_members.end());
+
+    if (nMaxScroll <= 0) {
+        if (bWasMember) {
+            removeMember(p);
+        } else {
+            p->m_nMaxScroll = 0;
+        }
+        return;
+    }
+
+    p->m_nMaxScroll = nMaxScroll;
+    if (!bWasMember) {
+        m_members.push_back(p);
+    }
+
+    m_nMaxTravel = calcMaxTravel();
+
+    // 已在滚的控件改了文本宽度（换歌等）：整组一起回到起点停顿。
+    // 新加入的超宽控件接入当前相位，避免缩窗时把已经在滚的行打回 0。
+    if (bWasMember && bTextWidthChanged) {
+        m_nPos = 0;
+        m_bToLeft = true;
+    }
+
+    if (m_nMaxTravel > 0) {
+        startTimer();
+    }
+}
+
+int CSkinScrollTextClock::getDrawOffset(const CSkinScrollText *p, int nVisibleWidth) const {
+    if (!m_bTimerOn || m_nPos <= 0 || !p) {
+        return 0;
+    }
+
+    int nMax = p->m_nWidthText - nVisibleWidth;
+    if (nMax <= 0) {
+        return 0;
+    }
+    if (m_nPos >= nMax) {
+        return nMax;
+    }
+    return m_nPos;
+}
+
+void CSkinScrollTextClock::onTimer() {
+    m_nMaxTravel = calcMaxTravel();
+    if (m_nMaxTravel <= 0) {
+        stopTimer();
+        m_nPos = 0;
+        m_bToLeft = true;
+        return;
+    }
+
+    struct MemberOffset {
+        CSkinScrollText             *p;
+        int                         nVisible;
+        int                         nBefore;
+    };
+    std::vector<MemberOffset> vChanged;
+    vChanged.reserve(m_members.size());
+    for (CSkinScrollText *p : m_members) {
+        if (!isActiveMember(p)) {
+            continue;
+        }
+        int nVisible = p->getScrollVisibleWidth();
+        vChanged.push_back({ p, nVisible, getDrawOffset(p, nVisible) });
+    }
+
+    if (m_bToLeft) {
+        m_nPos--;
+        if (m_nPos <= -WIDTH_TXT_STILL) {
+            m_bToLeft = false;
+            m_nPos = 0;
+        }
+    } else {
+        m_nPos++;
+        if (m_nPos >= m_nMaxTravel + WIDTH_TXT_STILL) {
+            m_bToLeft = true;
+            m_nPos = m_nMaxTravel;
+        }
+    }
+
+    for (const MemberOffset &item : vChanged) {
+        if (getDrawOffset(item.p, item.nVisible) != item.nBefore) {
+            item.p->invalidate();
+        }
+    }
+}
+
+CSkinScrollText::CSkinScrollText() {
+    m_nWidthText = 0;
+    m_nMaxScroll = 0;
 
     m_pTextCache = nullptr;
     m_nCacheWidth = -1;
@@ -21,6 +182,9 @@ CSkinScrollText::CSkinScrollText() {
 }
 
 CSkinScrollText::~CSkinScrollText() {
+    if (m_pSkin) {
+        m_pSkin->scrollTextClock().removeMember(this);
+    }
     delete m_pTextCache;
     m_pTextCache = nullptr;
 }
@@ -55,25 +219,15 @@ void CSkinScrollText::draw(CRawGraph *canvas) {
     CSize size;
     canvas->getTextExtentPoint32(m_strText.c_str(), m_strText.size(), &size);
     size.cx += 3;
-    if (m_nWidthText != size.cx) {
+    bool bTextWidthChanged = (m_nWidthText != size.cx);
+    if (bTextWidthChanged) {
         m_nWidthText = size.cx;
-        m_nPosScroll = 0;
-        m_bToLeft = true;
-    }
-
-    // set timer to scroll
-    if (m_nWidthText > rc.width() && m_nTimerIDScroll == 0) {
-        m_nTimerIDScroll = m_pSkin->registerTimerObject(this, TIMER_SPAN_SCROLL);
-    }
-
-    // kill timer
-    if (m_nWidthText <= rc.width() && m_nTimerIDScroll != 0) {
-        m_pSkin->unregisterTimerObject(this, m_nTimerIDScroll);
-        m_nTimerIDScroll = 0;
-        m_nPosScroll = -WIDTH_TXT_STILL;
     }
 
     int nVisibleWidth = rc.width();
+    int nMaxScroll = m_nWidthText - nVisibleWidth;
+    m_pSkin->scrollTextClock().syncMember(this, nMaxScroll, bTextWidthChanged);
+
     int nLeftClip = getDrawOffset(nVisibleWidth);
 
     // 文本未超出可视区时尊重 AlignText（滚动中仍从左裁切）。
@@ -198,50 +352,15 @@ bool CSkinScrollText::onLButtonDown(uint32_t nFlags, CPoint point) {
     return true;
 }
 
-// 当前帧实际使用的水平滚动偏移（逻辑像素），draw() 与 onTimer() 共用同一份计算。
-// m_nPosScroll <= 0（左端静止）以及滚到最右被钳位时，画面不再变化。
+// 当前帧实际使用的水平滚动偏移（逻辑像素），取自窗口共享时钟后再按自身行程钳位。
 int CSkinScrollText::getDrawOffset(int nVisibleWidth) const {
-    if (m_nTimerIDScroll == 0 || m_nPosScroll <= 0) {
+    if (!m_pSkin) {
         return 0;
     }
-
-    if (m_nPosScroll + nVisibleWidth >= m_nWidthText) {
-        int nMax = m_nWidthText - nVisibleWidth;
-        return nMax > 0 ? nMax : 0;
-    }
-
-    return m_nPosScroll;
+    return m_pSkin->scrollTextClock().getDrawOffset(this, nVisibleWidth);
 }
 
 void CSkinScrollText::onTimer(int nId) {
-    if (nId != m_nTimerIDScroll) {
-        return;
-    }
-
-    // 静止阶段（m_nPosScroll 在 <=0 或超过最右端被钳位的那一段）画面与上一帧逐像素
-    // 完全相同，原来每 tick 都 invalidate()，等于用 30ms 的节奏白刷一屏。WIDTH_TXT_STILL
-    // 让两端各静止 2000/TIMER_SPAN_SCROLL 个 tick，这部分帧现在直接跳过。
-    int nOffsetBefore = getDrawOffset(m_rcObj.width() - m_nLeftMargin);
-
-    if (m_bToLeft) {
-        m_nPosScroll--;
-        if (m_nPosScroll <= -WIDTH_TXT_STILL) {
-            m_bToLeft = false;
-            m_nPosScroll = 0;
-        }
-    } else {
-        // maxOffset = m_nWidthText - nVisibleWidth，nVisibleWidth = m_rcObj.width() - m_nLeftMargin。
-        // 注意是 +m_nLeftMargin：若误写成 -，最大偏移会少 2*m_nLeftMargin，
-        // 左margin 较大（≥ WIDTH_TXT_STILL/2）时根本滚不到最右端，最后一个词永远显示不完整。
-        int nMaxScroll = m_nWidthText - (m_rcObj.width() - m_nLeftMargin);
-        m_nPosScroll++;
-        if (m_nPosScroll >= nMaxScroll + WIDTH_TXT_STILL) {
-            m_bToLeft = true;
-            m_nPosScroll = nMaxScroll;
-        }
-    }
-
-    if (getDrawOffset(m_rcObj.width() - m_nLeftMargin) != nOffsetBefore) {
-        invalidate();
-    }
+    // 滚动改由 CSkinWnd 上的共享时钟驱动；保留空实现以免派生类仍转发到这里。
+    (void)nId;
 }

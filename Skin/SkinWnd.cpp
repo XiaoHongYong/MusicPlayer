@@ -9,6 +9,7 @@
 #include "SkinTypes.h"
 #include "Skin.h"
 #include "SkinWnd.h"
+#include "SkinScrollText.h"
 #include "SkinButton.h"
 #include "SkinVScrollBar.h"
 #include "SkinCaption.h"
@@ -20,6 +21,7 @@
 
 
 #define TIMER_ID_BEG_ALLOC  120
+#define TIMER_ID_SCROLL_TEXT 114
 #define TIMER_ID_TOOLTIP 115
 #define TIMER_ID_TINY_JS_VM 116
 #define TIMER_ID_ANIMATION  117
@@ -169,6 +171,8 @@ CSkinWnd::CSkinWnd() : m_skinToolTip(this, TIMER_ID_TOOLTIP) {
     }
 
     m_timerIDMax = TIMER_ID_BEG_ALLOC;
+    m_scrollTextClock = std::make_unique<CSkinScrollTextClock>();
+    m_scrollTextClock->attachSkin(this, TIMER_ID_SCROLL_TEXT);
 
     m_nWidth = 0;
     m_nHeight = 0;
@@ -289,6 +293,9 @@ void CSkinWnd::closeSkin() {
 
     killTimer(TIMER_ID_ANIMATION);
     m_listAnimations.clear();
+    if (m_scrollTextClock) {
+        m_scrollTextClock->stop();
+    }
 
     m_onMouseMoveListener = jsValueEmpty;
     m_onSizeListener = jsValueEmpty;
@@ -2069,6 +2076,11 @@ void CSkinWnd::onTimer(uint32_t nIDEvent) {
         return;
     } else if (nIDEvent == TIMER_ID_ANIMATION) {
         onTimerAnimation();
+        return;
+    } else if (nIDEvent == TIMER_ID_SCROLL_TEXT) {
+        if (m_scrollTextClock) {
+            m_scrollTextClock->onTimer();
+        }
         return;
     } else if (nIDEvent == TIMER_ID_TOOLTIP) {
         m_skinToolTip.onTimer(nIDEvent);
