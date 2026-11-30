@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { Home, Library, ListMusic, Settings } from 'lucide-react';
+import { Home, Library, Link2, ListMusic, Settings } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useT, type LabelFn } from '@/i18n';
 
@@ -7,6 +7,7 @@ const items: { to: string; label: LabelFn; icon: typeof Home; end: boolean }[] =
   { to: '/', label: (t) => t('Home'), icon: Home, end: true },
   { to: '/library/songs', label: (t) => t('Songs'), icon: Library, end: false },
   { to: '/playlists', label: (t) => t('Playlists'), icon: ListMusic, end: false },
+  { to: '/sync', label: (t) => t('Sync'), icon: Link2, end: false },
   { to: '/settings', label: (t) => t('Settings'), icon: Settings, end: false },
 ];
 

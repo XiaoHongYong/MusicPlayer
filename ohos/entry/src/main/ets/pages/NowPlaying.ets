@@ -1,4 +1,4 @@
-import { router } from '@kit.ArkUI';
+import { router, window } from '@kit.ArkUI';
 import { ApplicationStateChangeCallback } from '@kit.AbilityKit';
 import { AppContext } from '../common/AppContext';
 import { Format } from '../common/Format';
@@ -11,8 +11,6 @@ import { CoverImage } from '../components/CoverImage';
 import { LyricsPanel } from '../components/LyricsPanel';
 import { AppSideMenu, SideMenuPage } from '../components/AppSideMenu';
 import { AppIcon, HeartIcon, QueueIcon } from '../components/Icons';
-
-const RATING_STARS: number[] = [1, 2, 3, 4, 5];
 
 class PlayerAppStateCallback extends ApplicationStateChangeCallback {
   onForeground: () => void = () => {};
@@ -40,7 +38,9 @@ struct NowPlaying {
   @State dragValue: number = 0;
   @State lyricsReloadToken: number = 0;
   @State menuOpen: boolean = false;
+  @State bottomShift: number = 0;
   private readonly menuPage: SideMenuPage = 'nowPlaying';
+  private readonly contentSwiper: SwiperController = new SwiperController();
 
   private listener: PlayerListener = (snapshot: PlayerSnapshot) => {
     this.onSnapshot(snapshot);
@@ -65,6 +65,7 @@ struct NowPlaying {
     };
     AppContext.get().getApplicationContext().on('applicationStateChange', this.appStateCallback);
     SystemBars.applyNowPlaying();
+    this.updateBottomShift();
   }
 
   aboutToDisappear(): void {
@@ -79,12 +80,33 @@ struct NowPlaying {
     this.lyricsReloadToken++;
     this.updateAnimationState();
     SystemBars.applyNowPlaying();
+    this.updateBottomShift();
   }
 
   onPageHide(): void {
     this.pageVisible = false;
     this.stopAnimations();
     SystemBars.applyTheme();
+  }
+
+  /**
+   * 手势导航时把底部播控内容下移到导航条区域，只给底部手势条留出小间距；三键导航则不下移。
+   */
+  private async updateBottomShift(): Promise<void> {
+    try {
+      const win: window.Window = await window.getLastWindow(AppContext.get());
+      const bottomPx: number = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM).bottomRect.height;
+      const indicatorPx: number =
+        win.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR).bottomRect.height;
+      const gesturePx: number =
+        win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM_GESTURE).bottomRect.height;
+      const reservedPx: number = Math.max(bottomPx, indicatorPx, gesturePx);
+      const reservedVp: number = px2vp(reservedPx);
+      const hasGestureBar: boolean = indicatorPx > 0 || gesturePx > 0;
+      this.bottomShift = hasGestureBar ? Math.max(0, reservedVp - 8) - 5 : 0;
+    } catch (error) {
+      this.bottomShift = 0;
+    }
   }
 
   private updateAnimationState(): void {
@@ -173,9 +195,9 @@ struct NowPlaying {
   }
 
   private toggleLyrics(): void {
-    animateTo({ duration: 220, curve: Curve.EaseInOut }, () => {
-      this.showLyrics = !this.showLyrics;
-    });
+    const target: boolean = !this.showLyrics;
+    this.showLyrics = target;
+    this.contentSwiper.changeIndex(target ? 1 : 0, true);
   }
 
   @Builder
@@ -296,22 +318,6 @@ struct NowPlaying {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
-        Row({ space: 6 }) {
-          ForEach(RATING_STARS, (star: number) => {
-            AppIcon({
-              source: star <= this.snapshot.rating ?
-                $r('app.media.ic_star') : $r('app.media.ic_star_border'),
-              iconSize: 20,
-              color: star <= this.snapshot.rating ? '#FFD86B' : '#59FFFFFF',
-              label: `评分 ${star} 星`,
-              hitSize: 26,
-              onTap: () => {
-                const rating: number = star === this.snapshot.rating ? 0 : star;
-                PlayerService.get().setRating(rating).catch(() => {});
-              }
-            })
-          }, (star: number) => `${star}`)
-        }
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
@@ -450,7 +456,7 @@ struct NowPlaying {
     .width('100%')
     .justifyContent(FlexAlign.SpaceBetween)
     .alignItems(VerticalAlign.Center)
-    .padding({ left: 16, right: 16, top: 6, bottom: 18 })
+    .padding({ left: 16, right: 16, top: 6, bottom: this.bottomShift > 0 ? 8 : 18 })
   }
 
   build() {
@@ -458,15 +464,18 @@ struct NowPlaying {
       this.backgroundView()
       Column() {
         this.topBar()
-        Column() {
-          if (this.showLyrics) {
-            this.lyricView()
-          } else {
-            this.coverView()
-          }
+        // 封面和歌词放在 Swiper 里，左右滑动即可切换。
+        Swiper(this.contentSwiper) {
+          this.coverView()
+          this.lyricView()
         }
         .width('100%')
         .layoutWeight(1)
+        .indicator(false)
+        .loop(false)
+        .onChange((index: number) => {
+          this.showLyrics = index === 1;
+        })
         .onAreaChange((oldValue: Area, newValue: Area) => {
           const width: number = Number(newValue.width);
           const height: number = Number(newValue.height);
@@ -478,8 +487,17 @@ struct NowPlaying {
           }
         })
         this.infoView()
-        this.progressView()
-        this.controlsView()
+        // 与媒体库底部迷你播控同样的做法：容器延伸到底部安全区，内容整体下移到手势条上方。
+        Column() {
+          Column() {
+            this.progressView()
+            this.controlsView()
+          }
+          .width('100%')
+          .offset({ y: this.bottomShift })
+        }
+        .width('100%')
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
       }
       .width('100%')
       .height('100%')

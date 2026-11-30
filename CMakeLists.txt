@@ -278,6 +278,9 @@ endif()
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${PROJECT_SOURCE_DIR}
     ${PROJECT_SOURCE_DIR}/TinyJS
+    ${PROJECT_SOURCE_DIR}/LanSync
+    ${PROJECT_SOURCE_DIR}/lan-sync-protocol/include
+    ${PROJECT_SOURCE_DIR}/third-parties/lan-sync/include
     ${PROJECT_SOURCE_DIR}/third-parties/googletest/include
     ${PROJECT_SOURCE_DIR}/third-parties/http-parser
     ${CMAKE_CURRENT_BINARY_DIR}/glog
@@ -290,6 +293,35 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${PROJECT_SOURCE_DIR}/third-parties/mbedtls/include
     ${PROJECT_SOURCE_DIR}/third-parties/asio/include
 )
+
+# Optional LAN Sync Rust staticlib (./tools/build_lan_sync.sh)
+set(LAN_SYNC_FOUND FALSE)
+foreach(_cand
+    "${PROJECT_SOURCE_DIR}/third-parties/lan-sync/lib/liblan_sync.a"
+    "${PROJECT_SOURCE_DIR}/third-parties/lan-sync/lib/liblan_sync.dylib"
+    "${PROJECT_SOURCE_DIR}/lan-sync-protocol/target/release/liblan_sync.a"
+    "${PROJECT_SOURCE_DIR}/lan-sync-protocol/target/debug/liblan_sync.a"
+)
+    if(NOT LAN_SYNC_FOUND AND EXISTS "${_cand}")
+        set(LAN_SYNC_FOUND TRUE)
+        set(LAN_SYNC_LIB "${_cand}")
+    endif()
+endforeach()
+if(LAN_SYNC_FOUND)
+    target_sources(${PROJECT_NAME} PRIVATE
+        ${PROJECT_SOURCE_DIR}/LanSync/LanSyncService.cpp
+        ${PROJECT_SOURCE_DIR}/LanSync/MusicSyncNode.cpp
+    )
+    target_compile_definitions(${PROJECT_NAME} PRIVATE WITH_LAN_SYNC=1)
+    target_link_libraries(${PROJECT_NAME} PRIVATE "${LAN_SYNC_LIB}")
+    if(APPLE)
+        target_link_libraries(${PROJECT_NAME} PRIVATE
+            "-framework Security" "-framework SystemConfiguration")
+    endif()
+    message(STATUS "LAN Sync enabled (${LAN_SYNC_LIB})")
+else()
+    message(STATUS "liblan_sync not found — run tools/build_lan_sync.sh to enable LAN Sync")
+endif()
 
 if(WIN32)
 target_sources(${PROJECT_NAME} PRIVATE ${PROJECT_SOURCE_DIR}/MusicPlayer/win32/resource.rc)

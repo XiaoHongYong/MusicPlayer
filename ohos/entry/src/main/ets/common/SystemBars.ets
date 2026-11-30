@@ -33,8 +33,9 @@ export class SystemBars {
     await SystemBars.applyBars(page, content, nav, navContent, windowBg);
   }
 
+  /** 播放页：底部导航栏透明，让播控区域延伸到屏幕最底部。 */
   static async applyNowPlaying(): Promise<void> {
-    await SystemBars.applyBars('#FF07080C', '#FFFFFFFF', '#FF07080C', '#FFFFFFFF', '#FF07080C');
+    await SystemBars.applyBars('#FF07080C', '#FFFFFFFF', '#00000000', '#FFFFFFFF', '#FF07080C');
   }
 
   private static async applyBars(statusBg: string, statusContent: string, navBg: string,

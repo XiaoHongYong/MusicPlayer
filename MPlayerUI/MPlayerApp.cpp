@@ -11,6 +11,10 @@
 #include "../version.h"
 #include "../LyricsLib/LyricsKeywordFilter.h"
 #include "../LocalServer/LocalServer.hpp"
+#ifdef WITH_LAN_SYNC
+#include "../LanSync/LanSyncService.h"
+#include "../LanSync/MusicSyncNode.h"
+#endif
 #include "../MPlayer/MediaScanner.h"
 #include "../MediaTags/LrcParser.h"
 #include "utils/unittest.h"
@@ -149,6 +153,35 @@ bool MPlayerApp::_init() {
         ERR_LOG1("LocalServer start failed: %s", e.what());
     }
 
+#ifdef WITH_LAN_SYNC
+    // 按偏好角色自动启动：server → HTTPS 服务；client → 客户端句柄并尝试同步
+    {
+        string role = g_profile.getString("LanSync", "Role", "");
+        auto cb = musicSyncNodeCallbacks(g_player.getMediaLibrary());
+        if (role == "server") {
+            string dataDir = dirStringJoin(getAppDataDir().c_str(), "lan-sync");
+            dataDir += PATH_SEP_STR;
+            if (!lanSyncService().startServer(dataDir, "MusicPlayer", cb)) {
+                ERR_LOG1("LanSync server start failed: %s", lanSyncService().lastError().c_str());
+            }
+        } else if (role == "client") {
+            string clientDir = dirStringJoin(getAppDataDir().c_str(), "lan-sync-client");
+            clientDir += PATH_SEP_STR;
+            if (!lanSyncService().ensureClient(clientDir, "MusicPlayer", cb)) {
+                ERR_LOG1("LanSync client init failed: %s", lanSyncService().lastError().c_str());
+            } else {
+                string summary;
+                if (lanSyncService().connectSession() && lanSyncService().syncOnce(summary)) {
+                    DBG_LOG0("LanSync auto-sync ok");
+                } else {
+                    // 未配对或离线时属正常，仅记日志
+                    DBG_LOG1("LanSync auto-sync skipped: %s", lanSyncService().lastError().c_str());
+                }
+            }
+        }
+    }
+#endif
+
     getInstance()->setRunningFlag();
 
     // Checker for new version
@@ -161,6 +194,9 @@ bool MPlayerApp::_init() {
 }
 
 void MPlayerApp::_quit() {
+#ifdef WITH_LAN_SYNC
+    lanSyncService().stop();
+#endif
     // 先停掉本地 HTTP 服务线程并 join，避免 g_player 等全局对象析构后，
     // 后台线程仍调 getPlayPos()/getMediaLength() 访问已释放内存而崩溃(UAF)。
     LocalServer::getInstance()->stop();

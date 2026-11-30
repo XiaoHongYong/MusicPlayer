@@ -4,6 +4,7 @@ import { window } from '@kit.ArkUI';
 import { AppContext } from '../common/AppContext';
 import { MusicDatabase } from '../db/MusicDatabase';
 import { PlayerService } from '../service/PlayerService';
+import { SyncService } from '../sync/SyncService';
 
 const DOMAIN = 0x0000;
 const TAG = 'MusicPlayer';
@@ -19,6 +20,8 @@ export default class EntryAbility extends UIAbility {
     try {
       await MusicDatabase.ready(this.context);
       await PlayerService.get().init(this.context);
+      // 已配对则后台自动同步（不阻塞首屏）
+      void SyncService.get().bootstrapAutoSync();
     } catch (error) {
       hilog.error(DOMAIN, TAG, 'bootstrap failed: %{public}s', JSON.stringify(error));
     }
@@ -43,6 +46,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onForeground(): void {
+    void SyncService.get().onForeground();
   }
 
   onBackground(): void {

@@ -4,8 +4,8 @@ import { Track, AlbumInfo, ArtistInfo, TrackSort } from '../model/Track';
 import { MusicDatabase } from './MusicDatabase';
 
 const TRACK_COLUMNS: string = 'id, title, artist, album, album_artist, duration, file_path, ' +
-  'source_uri, file_size, cover_path, favorite, rating, play_count, last_played, added_at, ' +
-  'track_no, missing';
+  'source_uri, sync_file_id, file_size, cover_path, favorite, rating, play_count, last_played, ' +
+  'added_at, track_no, missing';
 
 function readText(rs: relationalStore.ResultSet, index: number): string {
   if (index < 0 || rs.isColumnNull(index)) {
@@ -35,6 +35,8 @@ export class TrackRepository {
     track.duration = readNumber(rs, rs.getColumnIndex('duration'));
     track.filePath = readText(rs, rs.getColumnIndex('file_path'));
     track.sourceUri = readText(rs, rs.getColumnIndex('source_uri'));
+    const syncIdx: number = rs.getColumnIndex('sync_file_id');
+    track.syncFileId = syncIdx >= 0 ? readText(rs, syncIdx) : '';
     track.fileSize = readNumber(rs, rs.getColumnIndex('file_size'));
     track.coverPath = readText(rs, rs.getColumnIndex('cover_path'));
     track.favorite = readNumber(rs, rs.getColumnIndex('favorite')) === 1;
@@ -173,6 +175,7 @@ export class TrackRepository {
       'duration': track.duration,
       'file_path': track.filePath,
       'source_uri': track.sourceUri,
+      'sync_file_id': track.syncFileId,
       'file_size': track.fileSize,
       'cover_path': track.coverPath,
       'favorite': track.favorite ? 1 : 0,
@@ -184,6 +187,61 @@ export class TrackRepository {
       'missing': track.missing ? 1 : 0
     };
     await store.insert('tracks', values);
+  }
+
+  /** LAN Sync 写入：按 id 覆盖元数据；保留已有本地 file_path / cover / favorite。 */
+  static async upsertFromSync(track: Track): Promise<void> {
+    const store: relationalStore.RdbStore = MusicDatabase.storeOrThrow();
+    const existing = await TrackRepository.getById(track.id);
+    if (existing) {
+      const values: relationalStore.ValuesBucket = {
+        'title': track.title,
+        'artist': track.artist,
+        'album': track.album,
+        'album_artist': track.albumArtist,
+        'duration': track.duration,
+        'source_uri': track.sourceUri.length > 0 ? track.sourceUri : existing.sourceUri,
+        'sync_file_id': track.syncFileId.length > 0 ? track.syncFileId : existing.syncFileId,
+        'file_size': track.fileSize > 0 ? track.fileSize : existing.fileSize,
+        'rating': track.rating,
+        'play_count': track.playCount > existing.playCount ? track.playCount : existing.playCount,
+        'added_at': track.addedAt > 0 ? track.addedAt : existing.addedAt,
+        'track_no': track.trackNo,
+        'missing': track.missing ? 1 : (existing.filePath.length > 0 ? 0 : existing.missing ? 1 : 0)
+      };
+      // 已有本地文件时不覆盖路径
+      if (existing.filePath.length === 0 && track.filePath.length > 0) {
+        values['file_path'] = track.filePath;
+      }
+      const predicates = new relationalStore.RdbPredicates('tracks');
+      predicates.equalTo('id', track.id);
+      await store.update(values, predicates);
+      return;
+    }
+    await TrackRepository.insert(track);
+  }
+
+  /** 待下载音频：有 sync_file_id 且尚无本地 file_path。 */
+  static async listPendingFileDownloads(limit: number): Promise<Track[]> {
+    const cap: number = limit > 0 ? limit : 50;
+    return TrackRepository.queryTracks(
+      `SELECT ${TRACK_COLUMNS} FROM tracks WHERE missing = 0 AND sync_file_id != '' AND ` +
+        `(file_path IS NULL OR file_path = '') ORDER BY added_at DESC LIMIT ?`,
+      [cap]);
+  }
+
+  static async setFilePath(id: string, filePath: string, fileSize: number = 0): Promise<void> {
+    const store: relationalStore.RdbStore = MusicDatabase.storeOrThrow();
+    const values: relationalStore.ValuesBucket = {
+      'file_path': filePath,
+      'missing': 0
+    };
+    if (fileSize > 0) {
+      values['file_size'] = fileSize;
+    }
+    const predicates = new relationalStore.RdbPredicates('tracks');
+    predicates.equalTo('id', id);
+    await store.update(values, predicates);
   }
 
   static async setFavorite(id: string, favorite: boolean): Promise<void> {

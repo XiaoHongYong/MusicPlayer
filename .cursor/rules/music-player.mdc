@@ -18,6 +18,9 @@ alwaysApply: true
 - 皮肤 PNG：`SkinDesign/skin-for-ai/*.skin.json` + Compiler（`docs/skin-compiler.md`），不要写 `raw/*_gen_assets.py`
 - `MPlayerEngine/`、`Window/` — 播放内核与平台窗口封装（各 `mac|win32|linux` 子目录）
 - `LocalServer/` — 浏览器管理后台 HTTP + REST + SSE
+- `lan-sync-protocol/` — 局域网同步协议（Rust）；`runtime`/`ffi` feature；集成见 `docs/lan-sync-integration.md`
+- `LanSync/` — 桌面 C++ 包装（服务器/客户端）；`./build.sh -g/-b` 会自动编 lan-sync
+- `ohos/.../ets/sync` + `cpp/lansync` — 鸿蒙客户端；DevEco/`./build.sh -o` 会自动 `tools/build_lan_sync_ohos.sh`
 - `i18n/locales/` — 共用译文（英文 key）；C++ 生成 `i18n/lang/*.ini`，Web 生成 `messages.generated.ts`
 - `third-parties/` — 第三方库
 
@@ -28,7 +31,7 @@ alwaysApply: true
 - 构建脚本会生成语言包并装入 `MusicPlayer.app/Contents/Resources/lang/`。未手动选择时桌面端按系统语言自动匹配（macOS `zh-Hans*` → `zh-CN.ini`）。
 
 ## 构建
-- `./build.sh [Release|Debug] [-g][-b][-p]`（i18n 提取 → 生成 Xcode 工程 → 编译 → 装入 lang/www → 打 dmg）
+- `./build.sh [Release|Debug] [-g][-b][-p][-o]`（桌面：自动 `build_lan_sync.sh` → i18n → Xcode → 编译 → lang/www → dmg；`-o` 编鸿蒙 HAP）
 - 单元测试：CMake `-DUT=ON`，应用启动时 `runAllUnittest()` 跑 gtest `TEST(...)` + `ASSERT_*`（例：`MediaTags/LrcParser.cpp` 底部）
 - 快速语法检查：`clang++ -std=c++17 -fsyntax-only -D_MAC_OS -I. -I./TinyJS MediaTags/<file>.cpp`
 

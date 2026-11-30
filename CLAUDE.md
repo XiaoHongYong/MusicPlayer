@@ -33,10 +33,11 @@
 
 ## 构建与测试
 
-- 一键构建脚本：`./build.sh [Release|Debug] [-g] [-b] [-p]`
-  - `-g`：`cmake -G Xcode` 生成 Xcode 工程到 `build/`（会先跑 i18n 提取）
-  - `-b`：`xcodebuild ...` 编译，再把 `i18n/lang/` 与媒体中心 `dist` 装入 App Bundle
-  - `-p`：打 dmg 包到 `../Release/<version>`
+- 一键构建脚本：`./build.sh [Release|Debug] [-g] [-b] [-p] [-o]`
+ - `-g`：`cmake -G Xcode` 生成 Xcode 工程到 `build/`（会先跑 i18n 提取，并自动 `tools/build_lan_sync.sh`）
+ - `-b`：`xcodebuild ...` 编译（同样会先编 lan-sync），再把 `i18n/lang/` 与媒体中心 `dist` 装入 App Bundle
+ - `-p`：打 dmg 包到 `../Release/<version>`
+ - `-o`/`--ohos`：编译鸿蒙 HAP（自动 `tools/build_lan_sync_ohos.sh` + hvigor；DevEco Run 同样自动编 lan-sync）
 - 多平台发布（本机打包 → GitHub/Gitee Release）：见 [docs/release.md](docs/release.md)；准备步骤用 skill `release-prepare`，上传用 `./release.sh`。
 - 单元测试：CMake 配 `-DUT=ON`（定义 `UNIT_TEST`，链入 googletest）。测试在应用启动时由 `runAllUnittest()`（`TinyJS/utils/unittest.cpp`）执行 `RUN_ALL_TESTS()`。
   - 用 gtest 的 `TEST(...)` + `ASSERT_*` 宏（例：`MediaTags/LrcParser.cpp` 底部、`TinyJS/unittest/`）。

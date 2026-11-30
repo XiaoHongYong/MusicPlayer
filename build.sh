@@ -464,8 +464,91 @@ function pack_windows() {
     echo "Copied MusicPlayer.exe → ${RELEASE_DIR}"
 }
 
+# 桌面链接用的 lan-sync 静态库（随 Debug/Release 选 profile）。
+function build_lan_sync_for_desktop() {
+    local profile=release
+    if [ "${BUILD_TYPE}" = "Debug" ]; then
+        profile=debug
+    fi
+    if ! command -v cargo >/dev/null 2>&1; then
+        echo "ERROR: cargo not found; LAN Sync requires Rust (https://rustup.rs)."
+        exit 1
+    fi
+    echo "Build LAN Sync library (${profile})..."
+    "${CUR_DIR}/tools/build_lan_sync.sh" "${profile}"
+    exit_if_err "Failed to build lan-sync (tools/build_lan_sync.sh)."
+}
+
+function find_hvigorw() {
+    if [ -n "${HVIGORW:-}" ] && [ -x "${HVIGORW}" ]; then
+        printf '%s\n' "${HVIGORW}"
+        return 0
+    fi
+    local candidate
+    for candidate in \
+        "${CUR_DIR}/ohos/hvigorw" \
+        "/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw"
+    do
+        if [ -x "${candidate}" ]; then
+            printf '%s\n' "${candidate}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# 鸿蒙 HAP：先编 liblan_sync（若有 ohos Rust target），再 hvigor assembleHap。
+function build_ohos_project() {
+    echo "Build HarmonyOS player (ohos/)..."
+
+    if ! command -v cargo >/dev/null 2>&1; then
+        echo "WARNING: cargo not found; skip lan-sync ohos native library."
+    elif ! "${CUR_DIR}/tools/build_lan_sync_ohos.sh"; then
+        echo "WARNING: tools/build_lan_sync_ohos.sh failed; continuing HAP with NAPI stub if needed."
+    fi
+
+    local hvigorw
+    if ! hvigorw="$(find_hvigorw)"; then
+        echo "ERROR: hvigorw not found."
+        echo "Install DevEco Studio, or set HVIGORW to the hvigorw path."
+        exit 1
+    fi
+
+    if [ -z "${DEVECO_SDK_HOME:-}" ]; then
+        local sdk_candidate="/Applications/DevEco-Studio.app/Contents/sdk"
+        if [ -d "${sdk_candidate}" ]; then
+            export DEVECO_SDK_HOME="${sdk_candidate}"
+        fi
+    fi
+    if [ -z "${NODE_HOME:-}" ]; then
+        local node_candidate="/Applications/DevEco-Studio.app/Contents/tools/node"
+        if [ -d "${node_candidate}" ]; then
+            export NODE_HOME="${node_candidate}"
+        fi
+    fi
+
+    local mode=release
+    if [ "${BUILD_TYPE}" = "Debug" ]; then
+        mode=debug
+    fi
+
+    echo "hvigorw: ${hvigorw} (product default, mode ${mode})"
+    (
+        cd "${CUR_DIR}/ohos"
+        "${hvigorw}" --mode module -p product=default -p buildMode="${mode}" assembleHap
+    )
+    exit_if_err "Failed to build HarmonyOS HAP."
+
+    local hap
+    hap="$(/usr/bin/find "${CUR_DIR}/ohos/entry/build" -type f -name '*.hap' 2>/dev/null | head -n 1 || true)"
+    if [ -n "${hap}" ]; then
+        echo "HAP: ${hap}"
+    fi
+    echo "OK"
+}
+
 function print_help() {
-    echo "build.sh [Release|Debug] [-g|--generate] [-b|--build] [-l|--lang] [-m|--media] [-p|--pack] [-s|--symbols] [-h|--help]"
+    echo "build.sh [Release|Debug] [-g|--generate] [-b|--build] [-l|--lang] [-m|--media] [-p|--pack] [-s|--symbols] [-o|--ohos] [-h|--help]"
     echo "    -h|--help                 显示帮助消息"
     echo "    Release|Debug             使用 Release 或者 Debug 配置，缺省为 Release"
     echo "    -g|--generate             生成项目工程文件（macOS: Xcode；Windows: Visual Studio x64）"
@@ -474,12 +557,16 @@ function print_help() {
     echo "    -m|--media                编译并装入媒体中心（macOS: Resources/local-server；Windows: exe 同目录 local-server/）"
     echo "    -p|--pack                 打包（macOS: dmg；Windows: NSIS，仅 Release）"
     echo "    -s|--symbols              macOS 上保留符号并生成 dSYM（主要用于 Release 性能分析）"
+    echo "    -o|--ohos                 编译鸿蒙 HAP（自动尝试 build_lan_sync_ohos.sh + hvigor assembleHap）"
     echo ""
+    echo "桌面 -g/-b 会自动调用 tools/build_lan_sync.sh（无需手动预编译）。"
     echo "Windows 请在 Git Bash 中运行。可用环境变量 CMAKE_GENERATOR / CMAKE_GENERATOR_INSTANCE 指定生成器与 VS 安装路径。"
+    echo "鸿蒙可用 HVIGORW / DEVECO_SDK_HOME / NODE_HOME / OHOS_RUST_TARGET 覆盖工具路径。"
     echo ""
     echo "参数缺省行为："
     echo "    无任何参数            ：Release 编译 + install_lang_packs + build_and_install_media_center + pack"
     echo "    仅传 Debug 或 Release ：只编译对应配置"
+    echo "    仅传 -o/--ohos         ：只编鸿蒙，不编桌面"
     exit
 }
 
@@ -491,6 +578,7 @@ ACTION_GENERATE=
 ACTION_LANG=
 ACTION_MEDIA=
 ACTION_SYMBOLS=
+ACTION_OHOS=
 
 # TOTAL_ARGS：本次传入的参数个数；CONFIG_ARGS：其中 Release/Debug 配置参数的个数。
 # 用于区分“无参数默认完整流水线”与“仅传 Debug/Release 只编译”。
@@ -539,6 +627,10 @@ while (($# > 0)); do
             ACTION_SYMBOLS=1
         ;;
 
+        "-o"|"--ohos")
+            ACTION_OHOS=1
+        ;;
+
         *)
             echo "Invalid parameters: ($1)"
             exit 1
@@ -547,10 +639,8 @@ while (($# > 0)); do
     shift
 done
 
-require_supported_host
-
 if [[ ! $ACTION_BUILD ]] && [[ ! $ACTION_PACK ]] && [[ ! $ACTION_GENERATE ]] \
-   && [[ ! $ACTION_LANG ]] && [[ ! $ACTION_MEDIA ]] ; then
+   && [[ ! $ACTION_LANG ]] && [[ ! $ACTION_MEDIA ]] && [[ ! $ACTION_OHOS ]] ; then
     # 未指定任何主操作
     if [[ $TOTAL_ARGS == 0 ]] ; then
         # 无参数：默认完整 Release 流水线
@@ -568,61 +658,85 @@ if [[ ! $ACTION_BUILD ]] && [[ ! $ACTION_PACK ]] && [[ ! $ACTION_GENERATE ]] \
     fi
 fi
 
+# 仅编鸿蒙时不强制桌面宿主；桌面流水线仍检查 mac/Windows。
+DESKTOP_PIPELINE=0
+if [[ $ACTION_GENERATE ]] || [[ $ACTION_BUILD ]] || [[ $ACTION_PACK ]] \
+   || [[ $ACTION_LANG ]] || [[ $ACTION_MEDIA ]] ; then
+    DESKTOP_PIPELINE=1
+fi
+
+if [[ $DESKTOP_PIPELINE == 1 ]] ; then
+    require_supported_host
+fi
+
 find_python
-if [[ $ACTION_GENERATE ]] || [[ $ACTION_BUILD ]] ; then
-    find_cmake
-fi
 
-if [ ! -f "${CUR_DIR}/TinyJS/build-script/build.py" ]; then
-    echo "ERROR: TinyJS/build-script/build.py not found."
-    exit 1
-fi
-"${PYTHON[@]}" TinyJS/build-script/build.py
-exit_if_err "Failed to run TinyJS/build-script/build.py."
-
-VERSION="$("${PYTHON[@]}" tools/build.py update_version_header_file)"
-exit_if_err "Failed to update version.h."
-RELEASE_DIR="${CUR_DIR}/../Release/${VERSION}"
-
-echo "Host: ${HOST_OS}, configuration: ${BUILD_TYPE}, version: ${VERSION}"
-
-if [[ $ACTION_GENERATE ]] || [[ $ACTION_PACK ]] || [[ $ACTION_LANG ]] ; then
-    generate_i18n
-fi
-
-if [[ $ACTION_PACK ]] ; then
-    ensure_app_icons
-fi
-
-if [ $ACTION_GENERATE ] ; then
-    configure_project
-fi
-
-if [ $ACTION_BUILD ] ; then
-    build_project
-fi
-
-# 语言包：编译后装入 Bundle（CMake Copy Resources 可能把目录拍平，这里覆盖为 lang/）。
-# Windows 上 CMake POST_BUILD 也会拷一份；这里按 -l 再覆盖一次。
-# 独立参数 -l/--lang 控制；输出目录不存在时函数内自动跳过。
-if [ $ACTION_LANG ] ; then
-    install_lang_packs
-fi
-
-# 媒体中心网页：编译并装入，供 LocalServer 静态托管（默认 127.0.0.1:12120）。
-# 独立参数 -m/--media 控制；输出目录不存在时函数内自动跳过。
-if [ $ACTION_MEDIA ] ; then
-    build_and_install_media_center
-fi
-
-if [ $ACTION_PACK ] ; then
-    if [ "$BUILD_TYPE" != "Release" ] ; then
-        echo "Skip packaging: only supported for Release (got $BUILD_TYPE)."
-    elif [ "${HOST_OS}" = "mac" ]; then
-        pack_macos
-    else
-        pack_windows
+if [[ $DESKTOP_PIPELINE == 1 ]] ; then
+    if [[ $ACTION_GENERATE ]] || [[ $ACTION_BUILD ]] ; then
+        find_cmake
     fi
+
+    if [ ! -f "${CUR_DIR}/TinyJS/build-script/build.py" ]; then
+        echo "ERROR: TinyJS/build-script/build.py not found."
+        exit 1
+    fi
+    "${PYTHON[@]}" TinyJS/build-script/build.py
+    exit_if_err "Failed to run TinyJS/build-script/build.py."
+
+    VERSION="$("${PYTHON[@]}" tools/build.py update_version_header_file)"
+    exit_if_err "Failed to update version.h."
+    RELEASE_DIR="${CUR_DIR}/../Release/${VERSION}"
+
+    echo "Host: ${HOST_OS}, configuration: ${BUILD_TYPE}, version: ${VERSION}"
+
+    if [[ $ACTION_GENERATE ]] || [[ $ACTION_PACK ]] || [[ $ACTION_LANG ]] ; then
+        generate_i18n
+    fi
+
+    if [[ $ACTION_PACK ]] ; then
+        ensure_app_icons
+    fi
+
+    # 生成/编译桌面前先编好 lan-sync，保证 CMake 能链接 WITH_LAN_SYNC。
+    if [[ $ACTION_GENERATE ]] || [[ $ACTION_BUILD ]] ; then
+        build_lan_sync_for_desktop
+    fi
+
+    if [ $ACTION_GENERATE ] ; then
+        configure_project
+    fi
+
+    if [ $ACTION_BUILD ] ; then
+        build_project
+    fi
+
+    # 语言包：编译后装入 Bundle（CMake Copy Resources 可能把目录拍平，这里覆盖为 lang/）。
+    # Windows 上 CMake POST_BUILD 也会拷一份；这里按 -l 再覆盖一次。
+    # 独立参数 -l/--lang 控制；输出目录不存在时函数内自动跳过。
+    if [ $ACTION_LANG ] ; then
+        install_lang_packs
+    fi
+
+    # 媒体中心网页：编译并装入，供 LocalServer 静态托管（默认 127.0.0.1:12120）。
+    # 独立参数 -m/--media 控制；输出目录不存在时函数内自动跳过。
+    if [ $ACTION_MEDIA ] ; then
+        build_and_install_media_center
+    fi
+
+    if [ $ACTION_PACK ] ; then
+        if [ "$BUILD_TYPE" != "Release" ] ; then
+            echo "Skip packaging: only supported for Release (got $BUILD_TYPE)."
+        elif [ "${HOST_OS}" = "mac" ]; then
+            pack_macos
+        else
+            pack_windows
+        fi
+    fi
+fi
+
+if [[ $ACTION_OHOS ]] ; then
+    echo "Host: ${HOST_OS}, configuration: ${BUILD_TYPE}, target: HarmonyOS"
+    build_ohos_project
 fi
 
 echo "== build successfully =="

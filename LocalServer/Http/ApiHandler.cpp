@@ -24,6 +24,10 @@
 #include "LyricsLib/LyricsSearch.h"
 #include "LyricsLib/CurrentLyrics.h"
 #include "MediaTags/MediaTags.h"
+#ifdef WITH_LAN_SYNC
+#include "LanSync/LanSyncService.h"
+#include "LanSync/MusicSyncNode.h"
+#endif
 #include <cmath>
 #include <algorithm>
 #include <unordered_map>
@@ -724,6 +728,26 @@ vector<int> parseSongIds(const Document &doc) {
     return ids;
 }
 
+string queryString(const string &uri, const string &key) {
+    size_t qpos = uri.find('?');
+    if (qpos == string::npos) {
+        return {};
+    }
+    string query = uri.substr(qpos + 1);
+    string prefix = key + "=";
+    size_t start = 0;
+    while (start < query.size()) {
+        size_t amp = query.find('&', start);
+        if (amp == string::npos) amp = query.size();
+        string part = query.substr(start, amp - start);
+        if (part.compare(0, prefix.size(), prefix) == 0) {
+            return part.substr(prefix.size());
+        }
+        start = amp + 1;
+    }
+    return {};
+}
+
 int queryInt(const string &uri, const string &key, int fallback) {
     size_t qpos = uri.find('?');
     if (qpos == string::npos) {
@@ -1369,6 +1393,361 @@ void ApiHandler::handleRoute(const ConnectionPtr &connection, const vector<strin
         sendJson(connection, buf.GetString());
         return;
     }
+
+#ifdef WITH_LAN_SYNC
+    auto syncRole = [&]() -> string {
+        return g_profile.getString("LanSync", "Role", "");
+    };
+    auto syncStatusPayload = [&]() -> string {
+        return lanSyncService().statusJson(syncRole());
+    };
+
+    // GET /sync/status
+    if (tokens.size() == 2 && tokens[0] == "sync" && tokens[1] == "status" && eqNoCase(m_method, "GET")) {
+        sendJson(connection, syncStatusPayload());
+        return;
+    }
+
+    auto ensureClientOrError = [&]() -> bool {
+        string clientDir = dirStringJoin(getAppDataDir().c_str(), "lan-sync-client");
+        clientDir += PATH_SEP_STR;
+        auto cb = musicSyncNodeCallbacks(g_player.getMediaLibrary());
+        if (!lanSyncService().ensureClient(clientDir, "MusicPlayer", cb)) {
+            sendJsonError(connection, Response::INTERNAL_SERVER_ERROR, "LAN_SYNC_ERROR",
+                          lanSyncService().lastError().c_str());
+            return false;
+        }
+        return true;
+    };
+
+    // POST /sync/client/discover
+    if (tokens.size() == 3 && tokens[0] == "sync" && tokens[1] == "client" && tokens[2] == "discover"
+        && eqNoCase(m_method, "POST")) {
+        if (!ensureClientOrError()) {
+            return;
+        }
+        int timeoutMs = 4000;
+        Document doc;
+        if (parseJsonBody(connection, doc) && doc.HasMember("timeout_ms") && doc["timeout_ms"].IsNumber()) {
+            timeoutMs = doc["timeout_ms"].GetInt();
+            if (timeoutMs < 500) timeoutMs = 500;
+            if (timeoutMs > 30000) timeoutMs = 30000;
+        }
+        string candidatesJson;
+        if (!lanSyncService().discover((uint64_t)timeoutMs, candidatesJson)) {
+            sendJsonError(connection, Response::INTERNAL_SERVER_ERROR, "LAN_SYNC_ERROR",
+                          lanSyncService().lastError().c_str());
+            return;
+        }
+        sendJson(connection, string("{\"candidates\":") + candidatesJson + "}");
+        return;
+    }
+
+    // POST /sync/client/manual
+    if (tokens.size() == 3 && tokens[0] == "sync" && tokens[1] == "client" && tokens[2] == "manual"
+        && eqNoCase(m_method, "POST")) {
+        if (!ensureClientOrError()) {
+            return;
+        }
+        Document doc;
+        if (!parseJsonBody(connection, doc) || !doc.HasMember("host") || !doc["host"].IsString()) {
+            sendJsonError(connection, Response::BAD_REQUEST, "BAD_REQUEST", "host is required");
+            return;
+        }
+        string host = doc["host"].GetString();
+        int port = 18443;
+        if (doc.HasMember("port") && doc["port"].IsNumber()) {
+            port = doc["port"].GetInt();
+        }
+        if (host.empty() || port <= 0 || port > 65535) {
+            sendJsonError(connection, Response::BAD_REQUEST, "BAD_REQUEST", "invalid host/port");
+            return;
+        }
+        string candidateJson;
+        if (!lanSyncService().addManualServer(host, (uint16_t)port, candidateJson)) {
+            sendJsonError(connection, Response::INTERNAL_SERVER_ERROR, "LAN_SYNC_ERROR",
+                          lanSyncService().lastError().c_str());
+            return;
+        }
+        sendJson(connection, string("{\"candidate\":") + candidateJson + "}");
+        return;
+    }
+
+    // POST /sync/client/pair
+    if (tokens.size() == 3 && tokens[0] == "sync" && tokens[1] == "client" && tokens[2] == "pair"
+        && eqNoCase(m_method, "POST")) {
+        if (!ensureClientOrError()) {
+            return;
+        }
+        Document doc;
+        if (!parseJsonBody(connection, doc)
+            || !doc.HasMember("server_id") || !doc["server_id"].IsString()
+            || !doc.HasMember("passcode") || !doc["passcode"].IsString()) {
+            sendJsonError(connection, Response::BAD_REQUEST, "BAD_REQUEST",
+                          "server_id and passcode are required");
+            return;
+        }
+        string serverId = doc["server_id"].GetString();
+        string passcode = doc["passcode"].GetString();
+        if (!lanSyncService().pair(serverId, passcode)) {
+            sendJsonError(connection, Response::FORBIDDEN, "PAIRING_FAILED",
+                          lanSyncService().lastError().c_str());
+            return;
+        }
+        sendJson(connection, "{\"ok\":true}");
+        return;
+    }
+
+    // POST /sync/client/sync
+    if (tokens.size() == 3 && tokens[0] == "sync" && tokens[1] == "client" && tokens[2] == "sync"
+        && eqNoCase(m_method, "POST")) {
+        if (!ensureClientOrError()) {
+            return;
+        }
+        if (!lanSyncService().connectSession()) {
+            sendJsonError(connection, Response::INTERNAL_SERVER_ERROR, "LAN_SYNC_ERROR",
+                          lanSyncService().lastError().c_str());
+            return;
+        }
+        string summary;
+        if (!lanSyncService().syncOnce(summary)) {
+            sendJsonError(connection, Response::INTERNAL_SERVER_ERROR, "LAN_SYNC_ERROR",
+                          lanSyncService().lastError().c_str());
+            return;
+        }
+        sendJson(connection, summary.empty() ? "{}" : summary);
+        return;
+    }
+
+    // GET /sync/client/pairing — 客户端持久化配对状态
+    if (tokens.size() == 3 && tokens[0] == "sync" && tokens[1] == "client" && tokens[2] == "pairing"
+        && eqNoCase(m_method, "GET")) {
+        if (!ensureClientOrError()) {
+            return;
+        }
+        string pairingJson;
+        if (!lanSyncService().pairingStatus(pairingJson)) {
+            sendJsonError(connection, Response::INTERNAL_SERVER_ERROR, "LAN_SYNC_ERROR",
+                          lanSyncService().lastError().c_str());
+            return;
+        }
+        sendJson(connection, pairingJson.empty() ? "{}" : pairingJson);
+        return;
+    }
+
+    // POST /sync/client/unpair
+    if (tokens.size() == 3 && tokens[0] == "sync" && tokens[1] == "client" && tokens[2] == "unpair"
+        && eqNoCase(m_method, "POST")) {
+        if (!ensureClientOrError()) {
+            return;
+        }
+        if (!lanSyncService().unpair()) {
+            sendJsonError(connection, Response::INTERNAL_SERVER_ERROR, "LAN_SYNC_ERROR",
+                          lanSyncService().lastError().c_str());
+            return;
+        }
+        sendJson(connection, "{\"ok\":true}");
+        return;
+    }
+
+    auto ensureServerOrError = [&]() -> bool {
+        if (lanSyncService().isServerRunning()) {
+            return true;
+        }
+        string dataDir = dirStringJoin(getAppDataDir().c_str(), "lan-sync");
+        dataDir += PATH_SEP_STR;
+        auto cb = musicSyncNodeCallbacks(g_player.getMediaLibrary());
+        if (!lanSyncService().startServer(dataDir, "MusicPlayer", cb)) {
+            sendJsonError(connection, Response::INTERNAL_SERVER_ERROR, "LAN_SYNC_ERROR",
+                          lanSyncService().lastError().c_str());
+            return false;
+        }
+        g_profile.writeBool("LanSync", "EnableServer", true);
+        return true;
+    };
+
+    // POST /sync/settings — 设置角色 server|client（首次选择与设置页共用）
+    if (tokens.size() == 2 && tokens[0] == "sync" && tokens[1] == "settings"
+        && eqNoCase(m_method, "POST")) {
+        Document doc;
+        if (!parseJsonBody(connection, doc) || !doc.HasMember("role") || !doc["role"].IsString()) {
+            sendJsonError(connection, Response::BAD_REQUEST, "BAD_REQUEST",
+                          "role must be \"server\" or \"client\"");
+            return;
+        }
+        string role = doc["role"].GetString();
+        if (role != "server" && role != "client") {
+            sendJsonError(connection, Response::BAD_REQUEST, "BAD_REQUEST",
+                          "role must be \"server\" or \"client\"");
+            return;
+        }
+        g_profile.writeString("LanSync", "Role", role.c_str());
+        if (role == "server") {
+            g_profile.writeBool("LanSync", "EnableServer", true);
+            lanSyncService().stopClient();
+            if (!ensureServerOrError()) {
+                return;
+            }
+        } else {
+            g_profile.writeBool("LanSync", "EnableServer", false);
+            lanSyncService().stopServer();
+            if (!ensureClientOrError()) {
+                return;
+            }
+            // 已配对则尝试自动同步；失败不视为设置失败
+            string summary;
+            if (lanSyncService().connectSession()) {
+                lanSyncService().syncOnce(summary);
+            }
+        }
+        sendJson(connection, syncStatusPayload());
+        return;
+    }
+
+    // POST /sync/server/start — 运行时启动本机同步服务器
+    if (tokens.size() == 3 && tokens[0] == "sync" && tokens[1] == "server" && tokens[2] == "start"
+        && eqNoCase(m_method, "POST")) {
+        if (!ensureServerOrError()) {
+            return;
+        }
+        sendJson(connection, syncStatusPayload());
+        return;
+    }
+
+    // POST /sync/server/stop — 运行时停止本机同步服务器
+    if (tokens.size() == 3 && tokens[0] == "sync" && tokens[1] == "server" && tokens[2] == "stop"
+        && eqNoCase(m_method, "POST")) {
+        lanSyncService().stopServer();
+        g_profile.writeBool("LanSync", "EnableServer", false);
+        sendJson(connection, syncStatusPayload());
+        return;
+    }
+
+    // POST /sync/server/pairing — 本机生成验证码供手机加入
+    if (tokens.size() == 3 && tokens[0] == "sync" && tokens[1] == "server" && tokens[2] == "pairing"
+        && eqNoCase(m_method, "POST")) {
+        if (!ensureServerOrError()) {
+            return;
+        }
+        string json;
+        if (!lanSyncService().createPairing(json)) {
+            sendJsonError(connection, Response::INTERNAL_SERVER_ERROR, "LAN_SYNC_ERROR",
+                          lanSyncService().lastError().c_str());
+            return;
+        }
+        sendJson(connection, json);
+        return;
+    }
+
+    // GET /sync/server/pairing — 管理端轮询配对状态（验证通过后带客户端信息）
+    if (tokens.size() == 3 && tokens[0] == "sync" && tokens[1] == "server" && tokens[2] == "pairing"
+        && eqNoCase(m_method, "GET")) {
+        if (!lanSyncService().isServerRunning()) {
+            sendJson(connection, "{\"active\":false,\"state\":\"idle\"}");
+            return;
+        }
+        string json;
+        if (!lanSyncService().serverPairingStatus(json)) {
+            sendJsonError(connection, Response::INTERNAL_SERVER_ERROR, "LAN_SYNC_ERROR",
+                          lanSyncService().lastError().c_str());
+            return;
+        }
+        sendJson(connection, json);
+        return;
+    }
+
+    // POST /sync/server/approve — 添加已验证客户端
+    if (tokens.size() == 3 && tokens[0] == "sync" && tokens[1] == "server" && tokens[2] == "approve"
+        && eqNoCase(m_method, "POST")) {
+        if (!lanSyncService().approvePairing()) {
+            sendJsonError(connection, Response::CONFLICT, "LAN_SYNC_ERROR",
+                          lanSyncService().lastError().c_str());
+            return;
+        }
+        sendJson(connection, "{\"ok\":true}");
+        return;
+    }
+
+    // POST /sync/server/reject — 拒绝已验证客户端
+    if (tokens.size() == 3 && tokens[0] == "sync" && tokens[1] == "server" && tokens[2] == "reject"
+        && eqNoCase(m_method, "POST")) {
+        if (!lanSyncService().rejectPairing()) {
+            sendJsonError(connection, Response::CONFLICT, "LAN_SYNC_ERROR",
+                          lanSyncService().lastError().c_str());
+            return;
+        }
+        sendJson(connection, "{\"ok\":true}");
+        return;
+    }
+
+    // POST /sync/server/cancel — 取消进行中的配对（关闭添加对话框）
+    if (tokens.size() == 3 && tokens[0] == "sync" && tokens[1] == "server" && tokens[2] == "cancel"
+        && eqNoCase(m_method, "POST")) {
+        if (lanSyncService().isServerRunning()) {
+            lanSyncService().cancelPairing();
+        }
+        sendJson(connection, "{\"ok\":true}");
+        return;
+    }
+
+    // GET /sync/server/devices
+    if (tokens.size() == 3 && tokens[0] == "sync" && tokens[1] == "server" && tokens[2] == "devices"
+        && eqNoCase(m_method, "GET")) {
+        if (!lanSyncService().isServerRunning()) {
+            sendJson(connection, "{\"devices\":[],\"library\":{\"tracks\":0}}");
+            return;
+        }
+        string devicesJson;
+        if (!lanSyncService().listDevices(devicesJson)) {
+            sendJsonError(connection, Response::INTERNAL_SERVER_ERROR, "LAN_SYNC_ERROR",
+                          lanSyncService().lastError().c_str());
+            return;
+        }
+        int tracks = 0;
+        if (auto lib = g_player.getMediaLibrary()) {
+            tracks = (int)lib->getMediaCount();
+        }
+        lanSyncService().enrichDevicesAndHistory(devicesJson, tracks);
+        sendJson(connection, string("{\"devices\":") + devicesJson
+            + ",\"library\":{\"tracks\":" + std::to_string(tracks) + "}}");
+        return;
+    }
+
+    // DELETE /sync/server/devices/:deviceId — 删除已配对客户端
+    if (tokens.size() == 4 && tokens[0] == "sync" && tokens[1] == "server" && tokens[2] == "devices"
+        && eqNoCase(m_method, "DELETE")) {
+        if (!lanSyncService().isServerRunning()) {
+            sendJsonError(connection, Response::CONFLICT, "LAN_SYNC_ERROR", "server not running");
+            return;
+        }
+        bool found = false;
+        if (!lanSyncService().revokeDevice(tokens[3], found)) {
+            sendJsonError(connection, Response::INTERNAL_SERVER_ERROR, "LAN_SYNC_ERROR",
+                          lanSyncService().lastError().c_str());
+            return;
+        }
+        if (!found) {
+            sendJsonError(connection, Response::NOT_FOUND, "NOT_FOUND", "Device not found");
+            return;
+        }
+        sendJson(connection, "{\"ok\":true}");
+        return;
+    }
+
+    // GET /sync/server/history?device_id=
+    if (tokens.size() == 3 && tokens[0] == "sync" && tokens[1] == "server" && tokens[2] == "history"
+        && eqNoCase(m_method, "GET")) {
+        string deviceId = queryString(connection->request().uri, "device_id");
+        sendJson(connection, lanSyncService().syncHistoryJson(deviceId));
+        return;
+    }
+#else
+    if (!tokens.empty() && tokens[0] == "sync") {
+        sendJsonError(connection, Response::SERVICE_UNAVAILABLE, "LAN_SYNC_DISABLED",
+                      "LAN Sync is not linked in this build");
+        return;
+    }
+#endif
 
     sendJsonError(connection, Response::NOT_FOUND, "NOT_FOUND", "Not found");
 }

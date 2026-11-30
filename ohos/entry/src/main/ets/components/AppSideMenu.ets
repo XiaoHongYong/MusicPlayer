@@ -2,11 +2,10 @@ import { router } from '@kit.ArkUI';
 import { AppIcon } from './Icons';
 
 /** 侧栏当前所在页面，用于高亮与避免重复跳转。 */
-export type SideMenuPage = 'library' | 'nowPlaying' | 'sync' | 'settings';
+export type SideMenuPage = 'library' | 'nowPlaying' | 'join' | 'sync' | 'settings';
 
 /**
- * 统一系统侧滑菜单：媒体库、正在播放、同步、设置。
- * 由各主页面左上角菜单按钮打开。
+ * 统一系统侧滑菜单：媒体库、正在播放、加入、同步、设置。
  */
 @Component
 export struct AppSideMenu {
@@ -72,25 +71,18 @@ export struct AppSideMenu {
       if (this.current === 'library') {
         router.pushUrl({ url: 'pages/NowPlaying' });
       } else {
-        // 从同步/设置切入播放页：替换当前页，避免重复堆栈。
         router.replaceUrl({ url: 'pages/NowPlaying' });
       }
       return;
     }
-    if (page === 'sync') {
-      if (this.current === 'settings') {
-        router.replaceUrl({ url: 'pages/SyncPage' });
-      } else {
-        router.pushUrl({ url: 'pages/SyncPage' });
-      }
-      return;
-    }
-    if (page === 'settings') {
-      if (this.current === 'sync') {
-        router.replaceUrl({ url: 'pages/SettingsPage' });
-      } else {
-        router.pushUrl({ url: 'pages/SettingsPage' });
-      }
+    const url =
+      page === 'join' ? 'pages/JoinPage' :
+        page === 'sync' ? 'pages/SyncPage' :
+          'pages/SettingsPage';
+    if (this.current === 'library' || this.current === 'nowPlaying') {
+      router.pushUrl({ url });
+    } else {
+      router.replaceUrl({ url });
     }
   }
 

@@ -5,6 +5,9 @@
 **/build
 /.hvigor
 .cxx
+# 由 tools/build_lan_sync_ohos.sh / DevEco 自动产出
+/entry/libs/**/liblan_sync.*
+/entry/src/main/cpp/lansync/include/lan_sync.h
 /.clangd
 /.clang-format
 /.clang-tidy

@@ -18,8 +18,8 @@ function readText(rs: relationalStore.ResultSet, index: number): string {
 }
 
 const TRACK_COLUMNS: string = 't.id, t.title, t.artist, t.album, t.album_artist, t.duration, ' +
-  't.file_path, t.source_uri, t.file_size, t.cover_path, t.favorite, t.rating, t.play_count, ' +
-  't.last_played, t.added_at, t.track_no, t.missing';
+  't.file_path, t.source_uri, t.sync_file_id, t.file_size, t.cover_path, t.favorite, t.rating, ' +
+  't.play_count, t.last_played, t.added_at, t.track_no, t.missing';
 
 export class PlaylistRepository {
   static async list(): Promise<PlaylistInfo[]> {
@@ -130,6 +130,8 @@ export class PlaylistRepository {
         track.duration = readNumber(rs, rs.getColumnIndex('duration'));
         track.filePath = readText(rs, rs.getColumnIndex('file_path'));
         track.sourceUri = readText(rs, rs.getColumnIndex('source_uri'));
+        const syncIdx: number = rs.getColumnIndex('sync_file_id');
+        track.syncFileId = syncIdx >= 0 ? readText(rs, syncIdx) : '';
         track.fileSize = readNumber(rs, rs.getColumnIndex('file_size'));
         track.coverPath = readText(rs, rs.getColumnIndex('cover_path'));
         track.favorite = readNumber(rs, rs.getColumnIndex('favorite')) === 1;

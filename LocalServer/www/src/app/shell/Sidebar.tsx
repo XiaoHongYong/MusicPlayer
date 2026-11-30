@@ -5,6 +5,7 @@ import {
   ListMusic,
   History,
   BarChart3,
+  Link2,
   Settings,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -20,6 +21,7 @@ export const navItems: { to: string; label: LabelFn; icon: typeof Home }[] = [
   { to: '/playlists', label: (t) => t('Playlists'), icon: ListMusic },
   { to: '/history', label: (t) => t('History'), icon: History },
   { to: '/statistics', label: (t) => t('Statistics'), icon: BarChart3 },
+  { to: '/sync', label: (t) => t('Sync'), icon: Link2 },
   { to: '/settings', label: (t) => t('Settings'), icon: Settings },
 ];
 

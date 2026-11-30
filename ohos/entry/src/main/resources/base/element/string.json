@@ -14,7 +14,11 @@
     },
     {
       "name": "internet_permission_reason",
-      "value": "用于搜索和下载在线歌词"
+      "value": "用于搜索在线歌词，以及局域网同步发现与连接电脑"
+    },
+    {
+      "name": "network_info_permission_reason",
+      "value": "用于在局域网内发现电脑上的同步服务"
     }
   ]
 }

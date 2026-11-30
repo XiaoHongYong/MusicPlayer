@@ -5,5 +5,7 @@
   "main": "",
   "author": "",
   "license": "",
-  "dependencies": {}
+  "dependencies": {
+    "liblansync.so": "file:./src/main/cpp/types/liblansync"
+  }
 }

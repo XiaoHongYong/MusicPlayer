@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS tracks (
   duration INTEGER NOT NULL DEFAULT 0,
   file_path TEXT NOT NULL DEFAULT '',
   source_uri TEXT NOT NULL DEFAULT '',
+  sync_file_id TEXT NOT NULL DEFAULT '',
   file_size INTEGER NOT NULL DEFAULT 0,
   cover_path TEXT NOT NULL DEFAULT '',
   favorite INTEGER NOT NULL DEFAULT 0,
@@ -105,8 +106,36 @@ export class MusicDatabase {
     await store.executeSql(CREATE_LYRICS);
     await store.executeSql(CREATE_APP_STATE);
     MusicDatabase.store = store;
+    await MusicDatabase.migrateSyncFileId(store);
     await MusicDatabase.migrateEncodedMetadata(store);
     Logger.info(TAG, 'Database initialized');
+  }
+
+  /** 为文件同步增加 sync_file_id 列（已存在则忽略错误）。 */
+  private static async migrateSyncFileId(store: relationalStore.RdbStore): Promise<void> {
+    const flagKey: string = 'schema_sync_file_id_v1';
+    const flagRs: relationalStore.ResultSet = await store.querySql(
+      'SELECT value FROM app_state WHERE key = ? LIMIT 1', [flagKey]);
+    let done: boolean = false;
+    try {
+      if (flagRs.goToNextRow()) {
+        const index: number = flagRs.getColumnIndex('value');
+        done = !flagRs.isColumnNull(index) && flagRs.getString(index) === '1';
+      }
+    } finally {
+      flagRs.close();
+    }
+    if (done) {
+      return;
+    }
+    try {
+      await store.executeSql(
+        "ALTER TABLE tracks ADD COLUMN sync_file_id TEXT NOT NULL DEFAULT ''");
+    } catch (_e) {
+      // 列已存在时忽略
+    }
+    await store.executeSql(
+      'INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)', [flagKey, '1']);
   }
 
   /**

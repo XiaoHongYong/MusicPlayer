@@ -129,6 +129,60 @@ export const api = {
     request<import('./types').HistoryRecent>(`/api/v1/history/recent?days=${days}`),
   statisticsSnapshot: async () =>
     normalizeStatistics(await request<StatisticsSnapshot>('/api/v1/statistics/snapshot')),
+
+  syncStatus: () => request<import('./types').SyncStatus>('/api/v1/sync/status'),
+  syncSettings: (role: import('./types').SyncRole) =>
+    request<import('./types').SyncStatus>('/api/v1/sync/settings', {
+      method: 'POST',
+      body: JSON.stringify({ role }),
+    }),
+  syncClientDiscover: (timeoutMs = 4000) =>
+    request<import('./types').SyncDiscoverResult>('/api/v1/sync/client/discover', {
+      method: 'POST',
+      body: JSON.stringify({ timeout_ms: timeoutMs }),
+    }),
+  syncClientManual: (host: string, port: number) =>
+    request<import('./types').SyncManualResult>('/api/v1/sync/client/manual', {
+      method: 'POST',
+      body: JSON.stringify({ host, port }),
+    }),
+  syncClientPair: (serverId: string, passcode: string) =>
+    request<{ ok: boolean }>('/api/v1/sync/client/pair', {
+      method: 'POST',
+      body: JSON.stringify({ server_id: serverId, passcode }),
+    }),
+  syncClientSync: () =>
+    request<import('./types').SyncOnceSummary>('/api/v1/sync/client/sync', { method: 'POST' }),
+  syncClientPairing: () =>
+    request<import('./types').SyncPairingStatus>('/api/v1/sync/client/pairing'),
+  syncClientUnpair: () =>
+    request<{ ok: boolean }>('/api/v1/sync/client/unpair', { method: 'POST' }),
+  syncServerStart: () =>
+    request<import('./types').SyncStatus>('/api/v1/sync/server/start', { method: 'POST' }),
+  syncServerStop: () =>
+    request<import('./types').SyncStatus>('/api/v1/sync/server/stop', { method: 'POST' }),
+  syncServerCreatePairing: () =>
+    request<import('./types').SyncPairingCreated>('/api/v1/sync/server/pairing', {
+      method: 'POST',
+    }),
+  syncServerPairingStatus: () =>
+    request<import('./types').SyncServerPairingStatus>('/api/v1/sync/server/pairing'),
+  syncServerApprove: () =>
+    request<{ ok: boolean }>('/api/v1/sync/server/approve', { method: 'POST' }),
+  syncServerReject: () =>
+    request<{ ok: boolean }>('/api/v1/sync/server/reject', { method: 'POST' }),
+  syncServerCancelPairing: () =>
+    request<{ ok: boolean }>('/api/v1/sync/server/cancel', { method: 'POST' }),
+  syncServerDevices: () =>
+    request<import('./types').SyncDevicesResult>('/api/v1/sync/server/devices'),
+  syncServerDeleteDevice: (deviceId: string) =>
+    request<{ ok: boolean }>(`/api/v1/sync/server/devices/${encodeURIComponent(deviceId)}`, {
+      method: 'DELETE',
+    }),
+  syncServerHistory: (deviceId?: string) => {
+    const q = deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : '';
+    return request<import('./types').SyncHistoryResult>(`/api/v1/sync/server/history${q}`);
+  },
 };
 
 export function streamUrl(id: number) {

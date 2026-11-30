@@ -8,7 +8,16 @@
 - HarmonyOS SDK API 23，工程 `compatibleSdkVersion` 为 5.0.0(12)
 - ArkTS / ArkUI，Stage 模型
 
-命令行构建：
+命令行构建（推荐，从仓库根目录）：
+
+```bash
+./build.sh -o            # Release HAP
+./build.sh Debug -o      # Debug HAP
+```
+
+会自动编译 `liblan_sync`（`tools/build_lan_sync_ohos.sh`：自动装 Rust ohos target、用 DevEco clang 链接），再调用 `hvigorw assembleHap`。DevEco IDE 内 Run/Deploy 同样会经 `entry/hvigorfile.ts` / CMake 自动编库，无需手动预编译。可用环境变量 `HVIGORW` / `DEVECO_SDK_HOME` / `OHOS_NATIVE_HOME` / `NODE_HOME`。
+
+手动调用 hvigor：
 
 ```bash
 export DEVECO_SDK_HOME=/Applications/DevEco-Studio.app/Contents/sdk
@@ -28,8 +37,8 @@ export NODE_HOME=/Applications/DevEco-Studio.app/Contents/tools/node
 - 播放：播放、暂停、上一首、下一首、进度拖动；随机播放和循环模式（列表循环 / 单曲循环 / 顺序播放）是两个独立按钮。音量跟随系统媒体音量。
 - 播放队列：下一首播放、追加到队列、上移、下移、移除、清空。
 - 歌单：新建、重命名、删除、添加歌曲、移除歌曲、调整顺序。
-- 收藏与评分：列表长按菜单收藏，播放页收藏和五星评分。
-- 全屏播放页：封面呼吸、封面主色背景、柔和光晕；点击顶部“正在播放”文字在封面和歌词之间切换。
+- 收藏：列表长按菜单收藏，播放页收藏按钮。
+- 全屏播放页：封面呼吸、封面主色背景、柔和光晕；左右滑动或点击顶部“正在播放”文字在封面和歌词之间切换；底部播控贴到屏幕最底部。
 - 统一侧滑菜单：播放页与媒体库左上角打开，含媒体库、正在播放、同步、设置。
 - 歌词：沉浸式逐行高亮与上下行淡化、双语歌词、自动滚动、手动滚动后暂停跟随并显示“回到当前”、点击跳转；悬浮工具栏提供在线搜索和偏移滑杆，触摸歌词区域时显示、3 秒无操作后隐藏。无歌词时可导入本地 LRC。
 - 在线歌词：暗色搜索页、自动带入当前歌曲信息、LRC 格式过滤、结果预览后再应用、加载更多（MiniLyrics / `MLProtocol`，与电脑版同一歌词源）。
@@ -57,7 +66,7 @@ export NODE_HOME=/Applications/DevEco-Studio.app/Contents/tools/node
 
 ## 已知限制
 
-- 电脑端媒体库同步尚未实现，按产品文档属于 V3。
+- 电脑端媒体库同步：协议与桌面 runtime/FFI 已接入（`docs/lan-sync-integration.md`）；鸿蒙端构建/部署时会自动交叉编译 `liblan_sync`；NAPI 与真机配对逻辑仍在完善中。
 - 逐字歌词、系统桌面歌词、AVSession 歌词字段的完整展示属于 V2/V3 增强；V1 已向 AVSession 提供 `lyric` 和当前行 `singleLyricText`。
 - 音频格式能否播放取决于设备系统解码能力，正式发布前需要在目标机型验证 MP3、FLAC、WAV、M4A、OGG。
 - 曲库按页加载（每页 200 首），搜索有结果条数上限；“播放全部”会把全部歌曲装入播放队列。

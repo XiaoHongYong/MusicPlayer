@@ -12,6 +12,7 @@ import { PlaylistsPage } from '@/features/playlists/components/PlaylistsPage';
 import { PlaylistDetailPage } from '@/features/playlists/components/PlaylistDetailPage';
 import { HistoryPage } from '@/features/history/components/HistoryPage';
 import { SearchPage } from '@/features/search/SearchPage';
+import { SyncJoinPage } from '@/features/sync/SyncJoinPage';
 
 export const router = createBrowserRouter([
   {
@@ -31,6 +32,7 @@ export const router = createBrowserRouter([
       { path: 'playlists/:id', element: <PlaylistDetailPage /> },
       { path: 'history', element: <HistoryPage /> },
       { path: 'statistics', element: <StatisticsPage /> },
+      { path: 'sync', element: <SyncJoinPage /> },
       { path: 'settings', element: <SettingsPage /> },
     ],
   },

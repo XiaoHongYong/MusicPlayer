@@ -1,6 +1,18 @@
 {
   "apiType": "stageMode",
   "buildOption": {
+    "externalNativeOptions": {
+      "path": "./src/main/cpp/CMakeLists.txt",
+      "arguments": "",
+      "cppFlags": ""
+    },
+    "arkOptions": {
+      "runtimeOnly": {
+        "packages": [
+          "liblansync.so"
+        ]
+      }
+    },
     "resOptions": {
       "copyCodeResource": {
         "enable": false
