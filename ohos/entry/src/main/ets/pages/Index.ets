@@ -3,7 +3,13 @@ import { AppContext } from '../common/AppContext';
 import { Format } from '../common/Format';
 import { SystemBars } from '../common/SystemBars';
 import { ACCENT_STORAGE_KEY, DEFAULT_ACCENT } from '../common/Theme';
-import { NavigationState } from '../common/NavigationState';
+import {
+  HOME_TAB_HISTORY,
+  HOME_TAB_KEY,
+  HOME_TAB_LIBRARY,
+  HOME_TAB_QUEUE,
+  NavigationState
+} from '../common/NavigationState';
 import { AlbumInfo, ArtistInfo, PlaylistInfo, Track, TrackSort } from '../model/Track';
 import { LyricSearchHit } from '../model/Lyric';
 import { PlayerListener, PlayerSnapshot } from '../model/PlayerTypes';
@@ -18,6 +24,8 @@ import { SongRow } from '../components/SongRow';
 import { MiniPlayer } from '../components/MiniPlayer';
 import { CoverImage } from '../components/CoverImage';
 import { PlaylistNameDialog } from '../components/PlaylistNameDialog';
+import { QueuePanel } from '../components/QueuePanel';
+import { HistoryPanel } from '../components/HistoryPanel';
 import { AppSideMenu, SideMenuPage } from '../components/AppSideMenu';
 import { AppIcon } from '../components/Icons';
 
@@ -28,14 +36,16 @@ const TAB_ARTISTS: number = 2;
 const TAB_PLAYLISTS: number = 3;
 const TAB_FAVORITES: number = 4;
 const TAB_RATED: number = 5;
-const TAB_RECENT: number = 6;
 
 @Entry
 @Component
 struct Index {
   @StorageProp(ACCENT_STORAGE_KEY) accentColor: string = DEFAULT_ACCENT;
+  @Watch('onHomeTabChanged')
+  @StorageLink(HOME_TAB_KEY) homeTab: number = HOME_TAB_LIBRARY;
   @State player: PlayerSnapshot = PlayerService.get().snapshot();
   @State activeTab: number = TAB_SONGS;
+  @State menuPage: SideMenuPage = 'library';
   @State songs: Track[] = [];
   @State songTotal: number = 0;
   @State songSort: TrackSort = TrackSort.TITLE;
@@ -45,9 +55,6 @@ struct Index {
   @State favorites: Track[] = [];
   @State ratedTracks: Track[] = [];
   @State ratedMin: number = 4;
-  @State recentPlayed: Track[] = [];
-  @State recentAdded: Track[] = [];
-  @State recentMode: number = 0;
   @State searchText: string = '';
   @State searchTracks: Track[] = [];
   @State searchAlbums: AlbumInfo[] = [];
@@ -58,11 +65,30 @@ struct Index {
   @State importMessage: string = '';
   @State miniPlayerShift: number = 0;
   @State menuOpen: boolean = false;
-  private readonly menuPage: SideMenuPage = 'library';
+  /** 主 Tab 文字实测宽度（vp），指示条与之对齐。 */
+  @State homeTabTextW0: number = 0;
+  @State homeTabTextW1: number = 0;
+  @State homeTabTextW2: number = 0;
+  private homeTabsController: TabsController = new TabsController();
 
   private songLoading: boolean = false;
   private songReloadPending: boolean = false;
   private searchTimer: number = -1;
+
+  private onHomeTabChanged(): void {
+    this.syncMenuPage();
+    this.homeTabsController.changeIndex(this.homeTab);
+  }
+
+  private syncMenuPage(): void {
+    if (this.homeTab === HOME_TAB_QUEUE) {
+      this.menuPage = 'queue';
+    } else if (this.homeTab === HOME_TAB_HISTORY) {
+      this.menuPage = 'history';
+    } else {
+      this.menuPage = 'library';
+    }
+  }
 
   private playerListener: PlayerListener = (snapshot: PlayerSnapshot) => {
     const current: PlayerSnapshot = this.player;
@@ -101,12 +127,15 @@ struct Index {
     PlayerService.get().subscribe(this.playerListener);
     LibraryEvents.subscribe(this.libraryListener);
     SystemBars.applyLibrary(this.player.track !== null);
+    this.syncMenuPage();
     this.updateMiniPlayerShift();
     this.init();
   }
 
   onPageShow(): void {
     SystemBars.applyLibrary(this.player.track !== null);
+    this.syncMenuPage();
+    this.homeTabsController.changeIndex(this.homeTab);
     this.updateMiniPlayerShift();
   }
 
@@ -194,11 +223,6 @@ struct Index {
     this.ratedTracks = await TrackRepository.byMinRating(this.ratedMin);
   }
 
-  private async loadRecent(): Promise<void> {
-    this.recentPlayed = await TrackRepository.recentlyPlayed(100);
-    this.recentAdded = await TrackRepository.recentlyAdded(100);
-  }
-
   private ensureTab(index: number, force: boolean = false): void {
     switch (index) {
       case TAB_SONGS:
@@ -225,9 +249,6 @@ struct Index {
       case TAB_RATED:
         this.loadRated();
         break;
-      case TAB_RECENT:
-        this.loadRecent();
-        break;
       default:
         break;
     }
@@ -240,8 +261,6 @@ struct Index {
     this.playlists = [];
     this.favorites = [];
     this.ratedTracks = [];
-    this.recentPlayed = [];
-    this.recentAdded = [];
     this.songTotal = 0;
     this.loadSongCount();
     this.ensureTab(this.activeTab, true);
@@ -601,7 +620,8 @@ struct Index {
 
   @Builder
   headerView() {
-    Row({ space: 8 }) {
+    // 与播放队列 / 播放历史顶栏：标题 17 Medium，右侧说明 13。
+    Row() {
       AppIcon({
         source: $r('app.media.ic_menu'),
         iconSize: 26,
@@ -612,21 +632,18 @@ struct Index {
           this.menuOpen = true;
         }
       })
-      Row({ space: 8 }) {
-        Text('音乐库')
-          .fontSize(26)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
-        Text(`${this.songTotal} 首歌曲`)
-          .fontSize(11)
-          .fontColor($r('app.color.text_secondary'))
-          .margin({ top: 8 })
-      }
-      .alignItems(VerticalAlign.Bottom)
-      .layoutWeight(1)
+      Text('音乐库')
+        .fontSize(17)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_primary'))
+        .layoutWeight(1)
+      Text(`${this.songTotal} 首`)
+        .fontSize(13)
+        .fontColor($r('app.color.text_secondary'))
+        .padding({ left: 10, right: 4 })
     }
     .width('100%')
-    .padding({ left: 8, right: 16, top: 10, bottom: 6 })
+    .padding({ left: 8, right: 14, top: 10, bottom: 8 })
     .alignItems(VerticalAlign.Center)
   }
 
@@ -1020,77 +1037,6 @@ struct Index {
   }
 
   @Builder
-  recentTab() {
-    Column() {
-      Row({ space: 8 }) {
-        Text('最近播放')
-          .fontSize(12)
-          .fontColor(this.recentMode === 0 ? '#FFFFFFFF' : $r('app.color.text_secondary'))
-          .padding({ left: 14, right: 14, top: 5, bottom: 5 })
-          .borderRadius(14)
-          .backgroundColor(this.recentMode === 0 ? this.accentColor : '#12000000')
-          .onClick(() => {
-            this.recentMode = 0;
-          })
-        Text('最近添加')
-          .fontSize(12)
-          .fontColor(this.recentMode === 1 ? '#FFFFFFFF' : $r('app.color.text_secondary'))
-          .padding({ left: 14, right: 14, top: 5, bottom: 5 })
-          .borderRadius(14)
-          .backgroundColor(this.recentMode === 1 ? this.accentColor : '#12000000')
-          .onClick(() => {
-            this.recentMode = 1;
-          })
-        Blank()
-        Text('全部历史')
-          .fontSize(12)
-          .fontColor(this.accentColor)
-          .onClick(() => {
-            router.pushUrl({ url: 'pages/HistoryPage' });
-          })
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 8, bottom: 6 })
-
-      if ((this.recentMode === 0 ? this.recentPlayed : this.recentAdded).length === 0) {
-        Column() {
-          Text(this.recentMode === 0 ? '还没有播放记录' : '还没有最近添加的歌曲')
-            .fontSize(14)
-            .fontColor($r('app.color.text_secondary'))
-        }
-        .width('100%')
-        .padding({ top: 50 })
-        .justifyContent(FlexAlign.Center)
-      } else {
-        List() {
-          ForEach(this.recentMode === 0 ? this.recentPlayed : this.recentAdded, (track: Track) => {
-            ListItem() {
-              SongRow({
-                track: track,
-                onTap: (item: Track) => {
-                  this.playTrackFrom(this.recentMode === 0 ? this.recentPlayed : this.recentAdded, item);
-                },
-                onPlayNext: (item: Track) => this.playNext(item),
-              onInsertAndPlay: (item: Track) => this.insertAndPlay(item),
-                onAddToQueue: (item: Track) => this.addToQueue(item),
-                onToggleFavorite: (item: Track) => {
-                  this.toggleFavoriteOf(item);
-                },
-                onAddToPlaylist: (item: Track) => this.addToPlaylist(item)
-              })
-            }
-          }, (track: Track) => `${track.id}_${track.favorite}_${track.rating}`)
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .scrollBar(BarState.Off)
-      }
-    }
-    .width('100%')
-    .height('100%')
-  }
-
-  @Builder
   sectionTitle(title: string) {
     Text(title)
       .fontSize(12)
@@ -1260,7 +1206,7 @@ struct Index {
       snapshot: this.player,
       contentShift: this.miniPlayerShift,
       onOpen: () => {
-        // 启动页是正在播放，音乐库在其上；返回即可。
+        // 启动页是正在播放，首页在其上；返回即可。
         router.back();
       }
     })
@@ -1283,58 +1229,238 @@ struct Index {
     .backgroundColor('#99000000')
   }
 
+  @Builder
+  libraryHomeContent() {
+    Column() {
+      this.headerView()
+      this.searchBar()
+      if (this.searchText.trim().length > 0) {
+        this.searchResults()
+      } else {
+        Tabs({ barPosition: BarPosition.Start }) {
+          TabContent() {
+            this.songsTab()
+          }
+          .tabBar('歌曲')
+
+          TabContent() {
+            this.albumsTab()
+          }
+          .tabBar('专辑')
+
+          TabContent() {
+            this.artistsTab()
+          }
+          .tabBar('艺术家')
+
+          TabContent() {
+            this.playlistsTab()
+          }
+          .tabBar('歌单')
+
+          TabContent() {
+            this.favoritesTab()
+          }
+          .tabBar('收藏')
+
+          TabContent() {
+            this.ratedTab()
+          }
+          .tabBar('评分')
+        }
+        .barMode(BarMode.Scrollable)
+        .barHeight(40)
+        .layoutWeight(1)
+        .onChange((index: number) => {
+          this.activeTab = index;
+          this.ensureTab(index);
+        })
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  queueHomeContent() {
+    Column() {
+      Row() {
+        AppIcon({
+          source: $r('app.media.ic_menu'),
+          iconSize: 26,
+          color: $r('app.color.text_primary'),
+          label: '打开菜单',
+          hitSize: 44,
+          onTap: () => {
+            this.menuOpen = true;
+          }
+        })
+        Text('播放队列')
+          .fontSize(17)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+          .layoutWeight(1)
+        Text('清空')
+          .fontSize(13)
+          .fontColor($r('app.color.text_secondary'))
+          .padding({ left: 10, right: 4 })
+          .onClick(() => PlayerService.get().clearQueue())
+      }
+      .width('100%')
+      .padding({ left: 8, right: 14, top: 10, bottom: 8 })
+
+      QueuePanel({
+        accentColor: this.accentColor,
+        dark: false,
+        showHeader: false
+      })
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  historyHomeContent() {
+    Column() {
+      Row() {
+        AppIcon({
+          source: $r('app.media.ic_menu'),
+          iconSize: 26,
+          color: $r('app.color.text_primary'),
+          label: '打开菜单',
+          hitSize: 44,
+          onTap: () => {
+            this.menuOpen = true;
+          }
+        })
+        Text('播放历史')
+          .fontSize(17)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .padding({ left: 8, right: 16, top: 10, bottom: 8 })
+
+      HistoryPanel()
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  private homeTabTextWidth(index: number): number {
+    if (index === HOME_TAB_QUEUE) {
+      return this.homeTabTextW1;
+    }
+    if (index === HOME_TAB_HISTORY) {
+      return this.homeTabTextW2;
+    }
+    return this.homeTabTextW0;
+  }
+
+  private setHomeTabTextWidth(index: number, width: number): void {
+    if (width <= 0) {
+      return;
+    }
+    if (index === HOME_TAB_QUEUE) {
+      if (Math.abs(this.homeTabTextW1 - width) > 0.5) {
+        this.homeTabTextW1 = width;
+      }
+      return;
+    }
+    if (index === HOME_TAB_HISTORY) {
+      if (Math.abs(this.homeTabTextW2 - width) > 0.5) {
+        this.homeTabTextW2 = width;
+      }
+      return;
+    }
+    if (Math.abs(this.homeTabTextW0 - width) > 0.5) {
+      this.homeTabTextW0 = width;
+    }
+  }
+
+  private selectHomeTab(index: number): void {
+    this.homeTab = index;
+    this.homeTabsController.changeIndex(index);
+  }
+
+  /**
+   * 自绘主 Tab：指示条在文字上方贴顶缘，宽度用 onAreaChange 对齐文字。
+   * 不用系统 tabBar——BarPosition.End 会把自定义内容方向搞反，且会撑满整格。
+   */
+  @Builder
+  homeTabBarItem(title: string, index: number) {
+    Column({ space: 4 }) {
+      Row()
+        .width(this.homeTabTextWidth(index) > 0 ? this.homeTabTextWidth(index) : 1)
+        .height(2)
+        .backgroundColor(this.homeTab === index ? this.accentColor : Color.Transparent)
+      Text(title)
+        .fontSize(15)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.homeTab === index ? this.accentColor : $r('app.color.text_secondary'))
+        .onAreaChange((_old: Area, area: Area) => {
+          this.setHomeTabTextWidth(index, Number(area.width));
+        })
+    }
+    .layoutWeight(1)
+    .height(36)
+    .justifyContent(FlexAlign.Start)
+    .alignItems(HorizontalAlign.Center)
+    .padding({ top: 0, bottom: 4 })
+    .onClick(() => {
+      this.selectHomeTab(index);
+    })
+  }
+
+  @Builder
+  homeTabBar() {
+    Row() {
+      this.homeTabBarItem('音乐库', HOME_TAB_LIBRARY)
+      this.homeTabBarItem('播放队列', HOME_TAB_QUEUE)
+      this.homeTabBarItem('播放历史', HOME_TAB_HISTORY)
+    }
+    .width('100%')
+    .height(36)
+    .backgroundColor($r('app.color.page_background'))
+  }
+
   build() {
     Stack() {
       Column() {
-        this.headerView()
-        this.searchBar()
-        if (this.searchText.trim().length > 0) {
-          this.searchResults()
-        } else {
-          Tabs({ barPosition: BarPosition.Start }) {
-            TabContent() {
-              this.songsTab()
-            }
-            .tabBar('歌曲')
-
-            TabContent() {
-              this.albumsTab()
-            }
-            .tabBar('专辑')
-
-            TabContent() {
-              this.artistsTab()
-            }
-            .tabBar('艺术家')
-
-            TabContent() {
-              this.playlistsTab()
-            }
-            .tabBar('歌单')
-
-            TabContent() {
-              this.favoritesTab()
-            }
-            .tabBar('收藏')
-
-            TabContent() {
-              this.ratedTab()
-            }
-            .tabBar('评分')
-
-            TabContent() {
-              this.recentTab()
-            }
-            .tabBar('最近')
+        // 隐藏系统 TabBar，在下方自绘（指示条位置/宽度可控）。
+        Tabs({
+          barPosition: BarPosition.Start,
+          controller: this.homeTabsController,
+          index: this.homeTab
+        }) {
+          TabContent() {
+            this.libraryHomeContent()
           }
-          .barMode(BarMode.Scrollable)
-          .barHeight(40)
-          .layoutWeight(1)
-          .onChange((index: number) => {
-            this.activeTab = index;
-            this.ensureTab(index);
-          })
+          .tabBar('')
+
+          TabContent() {
+            this.queueHomeContent()
+          }
+          .tabBar('')
+
+          TabContent() {
+            this.historyHomeContent()
+          }
+          .tabBar('')
         }
+        .vertical(false)
+        .barMode(BarMode.Fixed)
+        .barHeight(0)
+        .animationDuration(200)
+        .layoutWeight(1)
+        .onChange((index: number) => {
+          this.homeTab = index;
+        })
+
+        this.homeTabBar()
 
         if (this.player.track !== null) {
           Column() {

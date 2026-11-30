@@ -1,14 +1,22 @@
 import { promptAction, router } from '@kit.ArkUI';
+import {
+  HOME_TAB_HISTORY,
+  HOME_TAB_LIBRARY,
+  HOME_TAB_QUEUE,
+  NavigationState
+} from '../common/NavigationState';
 import { ACCENT_STORAGE_KEY, DEFAULT_ACCENT } from '../common/Theme';
 import { ImportResult, ImportService } from '../service/ImportService';
 import { LibraryEvents } from '../service/LibraryEvents';
 import { AppIcon } from './Icons';
 
 /** 侧栏当前所在页面，用于高亮与避免重复跳转。 */
-export type SideMenuPage = 'library' | 'nowPlaying' | 'history' | 'join' | 'sync' | 'settings';
+export type SideMenuPage =
+  'library' | 'queue' | 'history' | 'nowPlaying' | 'join' | 'sync' | 'settings';
 
 /**
- * 统一系统侧滑菜单：音乐库、正在播放、播放历史、同步、导入、设置。
+ * 统一系统侧滑菜单：音乐库、播放队列、播放历史、正在播放、同步、导入、设置。
+ * 库/队列/历史共用 pages/Index 底部主 Tab。
  */
 @Component
 export struct AppSideMenu {
@@ -47,8 +55,8 @@ export struct AppSideMenu {
   private clearHideTimer(): void {
     if (this.hideTimer >= 0) {
       clearTimeout(this.hideTimer);
-      this.hideTimer = -1;
     }
+    this.hideTimer = -1;
   }
 
   private dismiss(): void {
@@ -96,9 +104,27 @@ export struct AppSideMenu {
     }
   }
 
+  private isHomePage(page: SideMenuPage): boolean {
+    return page === 'library' || page === 'queue' || page === 'history';
+  }
+
+  private homeTabFor(page: SideMenuPage): number {
+    if (page === 'queue') {
+      return HOME_TAB_QUEUE;
+    }
+    if (page === 'history') {
+      return HOME_TAB_HISTORY;
+    }
+    return HOME_TAB_LIBRARY;
+  }
+
   private navigateTo(page: SideMenuPage): void {
-    // 启动页是正在播放：音乐库用 push；从音乐库回正在播放用 back。
-    if (page === 'library') {
+    if (this.isHomePage(page)) {
+      NavigationState.openHomeTab(this.homeTabFor(page));
+      if (this.isHomePage(this.current)) {
+        // 已在首页：只切 Tab，不重复 push。
+        return;
+      }
       if (this.current === 'nowPlaying') {
         router.pushUrl({ url: 'pages/Index' });
       } else {
@@ -106,20 +132,21 @@ export struct AppSideMenu {
       }
       return;
     }
+
     if (page === 'nowPlaying') {
-      if (this.current === 'library') {
+      if (this.isHomePage(this.current)) {
         router.back();
       } else {
         router.replaceUrl({ url: 'pages/NowPlaying' });
       }
       return;
     }
+
     const url =
-      page === 'history' ? 'pages/HistoryPage' :
-        page === 'join' ? 'pages/JoinPage' :
-          page === 'sync' ? 'pages/SyncPage' :
-            'pages/SettingsPage';
-    if (this.current === 'library' || this.current === 'nowPlaying') {
+      page === 'join' ? 'pages/JoinPage' :
+        page === 'sync' ? 'pages/SyncPage' :
+          'pages/SettingsPage';
+    if (this.isHomePage(this.current) || this.current === 'nowPlaying') {
       router.pushUrl({ url });
     } else {
       router.replaceUrl({ url });
@@ -141,8 +168,9 @@ export struct AppSideMenu {
           Column() {
             Column({ space: 3 }) {
               this.menuRow('library', '音乐库', $r('app.media.ic_library_music'))
-              this.menuRow('nowPlaying', '正在播放', $r('app.media.ic_queue_music'))
+              this.menuRow('queue', '播放队列', $r('app.media.ic_queue_music'))
               this.menuRow('history', '播放历史', $r('app.media.ic_order'))
+              this.menuRow('nowPlaying', '正在播放', $r('app.media.ic_play'))
               this.menuRow('sync', '同步', $r('app.media.ic_refresh'))
               this.actionRow('导入', $r('app.media.ic_file_upload'), () => this.onImport())
               this.menuRow('settings', '设置', $r('app.media.ic_settings'))

@@ -3,6 +3,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { AppContext } from '../common/AppContext';
 import { AppSettings } from '../common/AppSettings';
+import { HOME_TAB_KEY, HOME_TAB_LIBRARY } from '../common/NavigationState';
 import { DEFAULT_ACCENT, Theme } from '../common/Theme';
 import { MusicDatabase } from '../db/MusicDatabase';
 import { PlayerService } from '../service/PlayerService';
@@ -16,6 +17,7 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onCreate');
     AppContext.set(this.context);
     Theme.seed(DEFAULT_ACCENT);
+    AppStorage.setOrCreate(HOME_TAB_KEY, HOME_TAB_LIBRARY);
     this.bootstrap();
   }
 

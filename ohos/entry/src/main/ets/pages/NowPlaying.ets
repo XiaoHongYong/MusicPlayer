@@ -3,6 +3,7 @@ import { ApplicationStateChangeCallback } from '@kit.AbilityKit';
 import { AppContext } from '../common/AppContext';
 import { AppSettings, NowPlayingActionMode } from '../common/AppSettings';
 import { Format } from '../common/Format';
+import { HOME_TAB_LIBRARY, NavigationState } from '../common/NavigationState';
 import { SystemBars } from '../common/SystemBars';
 import { CoverPalette, PlayerListener, PlayerSnapshot, PlayerStatus, RepeatMode } from '../model/PlayerTypes';
 import { trackAlbum, trackArtist, trackTitle } from '../model/Track';
@@ -275,6 +276,7 @@ struct NowPlaying {
   }
 
   private openLibrary(): void {
+    NavigationState.openHomeTab(HOME_TAB_LIBRARY);
     router.pushUrl({ url: 'pages/Index' });
   }
 
