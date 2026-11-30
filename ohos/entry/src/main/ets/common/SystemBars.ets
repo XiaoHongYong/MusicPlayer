@@ -33,9 +33,27 @@ export class SystemBars {
     await SystemBars.applyBars(page, content, nav, navContent, windowBg);
   }
 
-  /** 播放页：底部导航栏透明，让播控区域延伸到屏幕最底部。 */
-  static async applyNowPlaying(): Promise<void> {
-    await SystemBars.applyBars('#FF07080C', '#FFFFFFFF', '#00000000', '#FFFFFFFF', '#FF07080C');
+  /**
+   * 播放页：状态栏/窗口底色跟随封面氛围色；底部导航透明，播控可铺到屏幕底。
+   * @param topColor 状态栏与顶部 SafeArea 色（#RRGGBB）
+   * @param bottomColor 窗口底与底部 SafeArea 色（#RRGGBB）
+   */
+  static async applyNowPlaying(topColor: string = '#07080C', bottomColor: string = '#07080C'): Promise<void> {
+    const top: string = SystemBars.toArgb(topColor);
+    const bottom: string = SystemBars.toArgb(bottomColor);
+    await SystemBars.applyBars(top, '#FFFFFFFF', '#00000000', '#FFFFFFFF', bottom);
+  }
+
+  /** `#RRGGBB` / `#AARRGGBB` → 系统栏用的 `#AARRGGBB`。 */
+  private static toArgb(hex: string): string {
+    const raw: string = hex.startsWith('#') ? hex.substring(1) : hex;
+    if (raw.length === 8) {
+      return `#${raw.toUpperCase()}`;
+    }
+    if (raw.length === 6) {
+      return `#FF${raw.toUpperCase()}`;
+    }
+    return '#FF07080C';
   }
 
   private static async applyBars(statusBg: string, statusContent: string, navBg: string,

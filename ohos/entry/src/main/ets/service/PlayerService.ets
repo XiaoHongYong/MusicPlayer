@@ -17,6 +17,8 @@ import { BackgroundService } from './BackgroundService';
 import { LyricService } from './LyricService';
 import { LrcParser } from './LrcParser';
 import { LyricAutoSearchService } from './LyricAutoSearchService';
+import { AlbumArtAutoDownloadService } from './AlbumArtAutoDownloadService';
+import { CoverEvents } from './CoverEvents';
 import { CoverService } from './CoverService';
 import { LibraryEvents } from './LibraryEvents';
 
@@ -111,6 +113,9 @@ export class PlayerService {
     await this.restore();
     this.desktopLyricWanted = await AppSettings.desktopLyricEnabled();
     await this.refreshDesktopLyric();
+    CoverEvents.subscribe((trackId: string) => {
+      void this.reloadCover(trackId);
+    });
     this.initialized = true;
   }
 
@@ -668,6 +673,8 @@ export class PlayerService {
     this.refreshSessionMetadata(track);
     // 无歌词时后台自动搜索；结果缓存 30 天，匹配度达标才下载。
     void LyricAutoSearchService.tryForTrack(track);
+    // 无封面时后台自动搜索下载（MusicBrainz → 国内源），30 天内同查询不重试。
+    AlbumArtAutoDownloadService.tryForTrack(track);
 
     const player: media.AVPlayer = await this.ensurePlayer();
     if (token !== this.loadToken) {
@@ -954,6 +961,24 @@ export class PlayerService {
     this.lyricIndex = -2;
     await this.refreshSessionMetadata(track);
     this.updateSessionLyric();
+  }
+
+  /** 封面下载后更新队列里的 coverPath，并刷新播放页 / AVSession。 */
+  async reloadCover(trackId: string): Promise<void> {
+    const fresh: Track | null = await TrackRepository.getById(trackId);
+    if (fresh === null) {
+      return;
+    }
+    for (let i = 0; i < this.queue.length; i++) {
+      if (this.queue[i].id === trackId) {
+        this.queue[i].coverPath = fresh.coverPath;
+      }
+    }
+    this.emit();
+    const cur: Track | null = this.currentTrack();
+    if (cur !== null && cur.id === trackId) {
+      await this.refreshSessionMetadata(cur);
+    }
   }
 
   private async refreshSessionMetadata(track: Track): Promise<void> {

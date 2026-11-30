@@ -26,7 +26,7 @@ export class CoverPalette {
   }
 
   static defaults(): CoverPalette {
-    return new CoverPalette('#3A3F52', '#1B1E2A', '#5A7BFF');
+    return new CoverPalette('#5A6280', '#2A3040', '#6B8CFF');
   }
 }
 

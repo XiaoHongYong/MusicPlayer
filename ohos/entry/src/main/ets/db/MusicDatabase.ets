@@ -80,6 +80,12 @@ CREATE TABLE IF NOT EXISTS lyric_search_cache (
   searched_at INTEGER NOT NULL DEFAULT 0
 )`;
 
+const CREATE_ALBUM_ART_SEARCH_HISTORY = `
+CREATE TABLE IF NOT EXISTS album_art_search_history (
+  cache_key TEXT PRIMARY KEY,
+  searched_at INTEGER NOT NULL DEFAULT 0
+)`;
+
 const CREATE_APP_STATE = `
 CREATE TABLE IF NOT EXISTS app_state (
   key TEXT PRIMARY KEY,
@@ -126,6 +132,7 @@ export class MusicDatabase {
     await store.executeSql(CREATE_HISTORY);
     await store.executeSql(CREATE_LYRICS);
     await store.executeSql(CREATE_LYRIC_SEARCH_CACHE);
+    await store.executeSql(CREATE_ALBUM_ART_SEARCH_HISTORY);
     await store.executeSql(CREATE_APP_STATE);
     await store.executeSql(CREATE_SYNC_OUTBOX);
     MusicDatabase.store = store;

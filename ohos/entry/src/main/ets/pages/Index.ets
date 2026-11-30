@@ -74,6 +74,8 @@ struct Index {
   private songLoading: boolean = false;
   private songReloadPending: boolean = false;
   private searchTimer: number = -1;
+  /** 合并启动同步等短时间多次 LibraryEvents，避免列表闪烁。 */
+  private libraryRefreshTimer: number = -1;
 
   private onHomeTabChanged(): void {
     this.syncMenuPage();
@@ -108,7 +110,7 @@ struct Index {
   };
 
   private libraryListener: () => void = () => {
-    this.refreshLibrary();
+    this.scheduleRefreshLibrary();
   };
 
   private createPlaylistDialog: CustomDialogController = new CustomDialogController({
@@ -164,6 +166,11 @@ struct Index {
     LibraryEvents.unsubscribe(this.libraryListener);
     if (this.searchTimer >= 0) {
       clearTimeout(this.searchTimer);
+      this.searchTimer = -1;
+    }
+    if (this.libraryRefreshTimer >= 0) {
+      clearTimeout(this.libraryRefreshTimer);
+      this.libraryRefreshTimer = -1;
     }
   }
 
@@ -254,15 +261,22 @@ struct Index {
     }
   }
 
+  /** 启动自动同步会连发 notify（元数据 + 分批下音频/封面）；合并到一次刷新。 */
+  private scheduleRefreshLibrary(): void {
+    if (this.libraryRefreshTimer >= 0) {
+      clearTimeout(this.libraryRefreshTimer);
+    }
+    this.libraryRefreshTimer = setTimeout(() => {
+      this.libraryRefreshTimer = -1;
+      this.refreshLibrary();
+    }, 450);
+  }
+
+  /**
+   * 曲库变更后重查当前 Tab。不要先清空列表——同步期间频繁 notify 会先闪空白再填回。
+   */
   private refreshLibrary(): void {
-    this.songs = [];
-    this.albums = [];
-    this.artists = [];
-    this.playlists = [];
-    this.favorites = [];
-    this.ratedTracks = [];
-    this.songTotal = 0;
-    this.loadSongCount();
+    void this.loadSongCount();
     this.ensureTab(this.activeTab, true);
     if (this.searchText.trim().length > 0) {
       this.runSearch(this.searchText.trim());
@@ -1406,10 +1420,10 @@ struct Index {
         })
     }
     .layoutWeight(1)
-    .height(36)
+    .height(42)
     .justifyContent(FlexAlign.Start)
     .alignItems(HorizontalAlign.Center)
-    .padding({ top: 0, bottom: 4 })
+    .padding({ top: 4, bottom: 4 })
     .onClick(() => {
       this.selectHomeTab(index);
     })
@@ -1423,7 +1437,7 @@ struct Index {
       this.homeTabBarItem('播放历史', HOME_TAB_HISTORY)
     }
     .width('100%')
-    .height(36)
+    .height(42)
     .backgroundColor($r('app.color.page_background'))
   }
 

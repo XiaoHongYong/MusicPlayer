@@ -9,7 +9,6 @@ import { CoverPalette, PlayerListener, PlayerSnapshot, PlayerStatus, RepeatMode 
 import { trackAlbum, trackArtist, trackTitle } from '../model/Track';
 import { PlayerService } from '../service/PlayerService';
 import { CoverService } from '../service/CoverService';
-import { CoverImage } from '../components/CoverImage';
 import { LyricsPanel } from '../components/LyricsPanel';
 import { QueuePanel } from '../components/QueuePanel';
 import { AppSideMenu, SideMenuPage } from '../components/AppSideMenu';
@@ -83,7 +82,7 @@ struct NowPlaying {
       this.stopAnimations();
     };
     AppContext.get().getApplicationContext().on('applicationStateChange', this.appStateCallback);
-    SystemBars.applyNowPlaying();
+    this.applyNowPlayingBars();
     this.updateBottomShift();
     void this.reloadVisualPrefs();
   }
@@ -118,7 +117,7 @@ struct NowPlaying {
     this.pageVisible = true;
     this.lyricsReloadToken++;
     void this.reloadVisualPrefs();
-    SystemBars.applyNowPlaying();
+    this.applyNowPlayingBars();
     this.updateBottomShift();
   }
 
@@ -159,9 +158,15 @@ struct NowPlaying {
   private onSnapshot(snapshot: PlayerSnapshot): void {
     const trackChanged: boolean = snapshot.track !== null && snapshot.track.id !== this.lastTrackId;
     const cleared: boolean = snapshot.track === null && this.lastTrackId.length > 0;
+    const coverChanged: boolean = snapshot.track !== null &&
+      snapshot.track.id === this.lastTrackId &&
+      snapshot.track.coverPath !== this.displayCoverPath;
     this.snapshot = snapshot;
     if (trackChanged || cleared) {
       this.lastTrackId = snapshot.track === null ? '' : snapshot.track.id;
+      void this.transitionToTrack();
+    } else if (coverChanged) {
+      // 同曲后补封面（在线下载）时也淡入刷新。
       void this.transitionToTrack();
     }
     this.updateAnimationState();
@@ -177,6 +182,7 @@ struct NowPlaying {
       });
       this.palette = CoverPalette.defaults();
       this.displayCoverPath = '';
+      this.applyNowPlayingBars();
       animateTo({ duration: 280, curve: Curve.EaseInOut }, () => {
         this.coverOpacity = 1;
         this.bgOpacity = 1;
@@ -202,8 +208,9 @@ struct NowPlaying {
       return;
     }
     this.displayCoverPath = coverPath;
+    this.palette = palette;
+    this.applyNowPlayingBars();
     animateTo({ duration: fadeInMs, curve: Curve.EaseInOut }, () => {
-      this.palette = palette;
       this.coverOpacity = 1;
       this.bgOpacity = 1;
     });
@@ -280,15 +287,41 @@ struct NowPlaying {
     router.pushUrl({ url: 'pages/Index' });
   }
 
+  /** 氛围光主色：封面下/控制区背后的可见主题色。 */
+  private glowColor(): string {
+    return this.palette.primary;
+  }
+
+  private bottomColor(): string {
+    return this.palette.secondary;
+  }
+
+  /** 状态栏 / 窗口 SafeArea 跟随当前氛围色。 */
+  private statusBarColor(): string {
+    return CoverService.darken(this.glowColor(), 0.42);
+  }
+
+  private applyNowPlayingBars(): void {
+    void SystemBars.applyNowPlaying(this.statusBarColor(), this.bottomColor());
+  }
+
   @Builder
   backgroundView() {
+    // 整页一条连续氛围渐变（参考：中段主色可见，底部再收暗），控制区不再盖硬色块。
     Stack() {
       Column()
         .width('100%')
         .height('100%')
         .linearGradient({
           angle: 180,
-          colors: [[this.palette.primary, 0.0], [this.palette.secondary, 0.62], ['#07080C', 1.0]]
+          colors: [
+            [CoverService.darken(this.glowColor(), 0.42), 0.0],
+            [CoverService.darken(this.glowColor(), 0.18), 0.28],
+            [this.glowColor(), 0.52],
+            [CoverService.darken(this.glowColor(), 0.12), 0.72],
+            [CoverService.darken(this.glowColor(), 0.32), 0.88],
+            [this.bottomColor(), 1.0]
+          ]
         })
         .opacity(this.bgOpacity)
     }
@@ -340,24 +373,80 @@ struct NowPlaying {
   }
 
   @Builder
-  coverView() {
-    Stack({ alignContent: Alignment.Center }) {
+  coverArt() {
+    if (this.displayCoverPath.length > 0 ||
+      (this.snapshot.track !== null && this.snapshot.track.coverPath.length > 0)) {
+      Image(`file://${this.displayCoverPath.length > 0 ? this.displayCoverPath :
+        (this.snapshot.track === null ? '' : this.snapshot.track.coverPath)}`)
+        .width('100%')
+        .aspectRatio(1)
+        .objectFit(ImageFit.Cover)
+        .draggable(false)
+    } else {
       Column() {
-        CoverImage({
-          path: this.displayCoverPath.length > 0 ? this.displayCoverPath :
-            (this.snapshot.track === null ? '' : this.snapshot.track.coverPath),
-          coverSize: this.coverSize,
-          radius: 22
-        })
+        Image($r('app.media.ic_album'))
+          .width(72)
+          .height(72)
+          .fillColor('#E6FFFFFF')
+          .draggable(false)
       }
+      .width('100%')
+      .aspectRatio(1)
+      .justifyContent(FlexAlign.Center)
+      .linearGradient({
+        angle: 145,
+        colors: [['#5C6478', 0.0], ['#2A2E3A', 1.0]]
+      })
+    }
+  }
+
+  @Builder
+  coverView() {
+    // 封面在空白区垂直居中；上下柔边用 Column 钉在封面边缘（不用 align，避免跑到中心）。
+    Stack({ alignContent: Alignment.Center }) {
+      Stack() {
+        this.coverArt()
+        Column() {
+          Column()
+            .width('100%')
+            .height(Math.max(40, this.coverSize * 0.18))
+            .linearGradient({
+              angle: 180,
+              colors: [
+                [CoverService.withAlpha(CoverService.darken(this.glowColor(), 0.22), 0.65), 0.0],
+                [CoverService.withAlpha(this.glowColor(), 0.22), 0.50],
+                ['#00000000', 1.0]
+              ]
+            })
+          Blank()
+            .layoutWeight(1)
+          Column()
+            .width('100%')
+            .height(Math.max(64, this.coverSize * 0.32))
+            .linearGradient({
+              angle: 180,
+              colors: [
+                ['#00000000', 0.0],
+                [CoverService.withAlpha(this.glowColor(), 0.16), 0.38],
+                [CoverService.withAlpha(this.glowColor(), 0.48), 0.68],
+                [CoverService.withAlpha(this.glowColor(), 0.90), 1.0]
+              ]
+            })
+        }
+        .width('100%')
+        .height('100%')
+        .hitTestBehavior(HitTestMode.None)
+      }
+      .width('100%')
+      .aspectRatio(1)
       .opacity(this.coverOpacity)
-      .shadow({ radius: 30, color: '#66000000', offsetY: 12 })
       .onClick(() => {
         this.showTrackInfo = true;
       })
     }
     .width('100%')
     .height('100%')
+    .backgroundColor(Color.Transparent)
   }
 
   @Builder
@@ -375,6 +464,7 @@ struct NowPlaying {
     }
     .width('100%')
     .height('100%')
+    .backgroundColor(Color.Transparent)
     .transition(TransitionEffect.OPACITY.animation({ duration: 220 }))
   }
 
@@ -389,6 +479,7 @@ struct NowPlaying {
     }
     .width('100%')
     .height('100%')
+    .backgroundColor(Color.Transparent)
     .transition(TransitionEffect.OPACITY.animation({ duration: 220 }))
   }
 
@@ -688,12 +779,32 @@ struct NowPlaying {
     .padding({ left: 16, right: 16, top: 6, bottom: this.bottomShift > 0 ? 8 : 18 })
   }
 
+  /** 歌曲信息 + 进度 + 播控：透明底，直接落在整页氛围渐变上。 */
+  @Builder
+  controlArea() {
+    Column() {
+      this.infoView()
+      Column() {
+        Column() {
+          this.progressView()
+          this.controlsView()
+        }
+        .width('100%')
+        .offset({ y: this.bottomShift })
+      }
+      .width('100%')
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+    }
+    .width('100%')
+    .backgroundColor(Color.Transparent)
+  }
+
   build() {
     Stack() {
       this.backgroundView()
       Column() {
+        // 顶栏在上，封面从其下方开始全宽铺开。
         this.topBar()
-        // 封面 / 歌词 / 播放队列，左右滑动循环切换。
         Swiper(this.contentSwiper) {
           this.coverView()
           this.lyricView()
@@ -704,34 +815,25 @@ struct NowPlaying {
         .layoutWeight(1)
         .indicator(false)
         .loop(true)
+        .backgroundColor(Color.Transparent)
         .onChange((index: number) => {
           this.contentPage = index;
         })
-        .onAreaChange((oldValue: Area, newValue: Area) => {
+        .onAreaChange((_oldValue: Area, newValue: Area) => {
           const width: number = Number(newValue.width);
           const height: number = Number(newValue.height);
-          // 在上一个版本（封面最大 270、两侧留白 width-270）的基础上，把两侧留白缩小 1/3。
-          const preferred: number = Math.min(width - 47, (width + 540) / 3);
-          const target: number = Math.min(340, Math.max(120, Math.min(preferred, height - 24)));
+          const target: number = Math.max(120, Math.min(width, height));
           if (Math.abs(target - this.coverSize) > 1) {
             this.coverSize = target;
           }
         })
-        this.infoView()
-        // 与音乐库底部迷你播控同样的做法：容器延伸到底部安全区，内容整体下移到手势条上方。
-        Column() {
-          Column() {
-            this.progressView()
-            this.controlsView()
-          }
-          .width('100%')
-          .offset({ y: this.bottomShift })
-        }
-        .width('100%')
-        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
+
+        this.controlArea()
       }
       .width('100%')
       .height('100%')
+      .backgroundColor(Color.Transparent)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
 
       this.trackInfoSheet()
 
@@ -742,6 +844,7 @@ struct NowPlaying {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#07080C')
+    .backgroundColor(this.bottomColor())
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 }

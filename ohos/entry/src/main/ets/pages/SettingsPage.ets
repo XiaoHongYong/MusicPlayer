@@ -2,6 +2,7 @@ import { promptAction, router } from '@kit.ArkUI';
 import { SystemBars } from '../common/SystemBars';
 import { Format } from '../common/Format';
 import {
+  AlbumArtSourceMode,
   AppSettings,
   LyricBilingualMode,
   LyricFocusSizeMode
@@ -53,6 +54,8 @@ struct SettingsPage {
   @State lyricFontSize: number = 22;
   @State desktopLyric: boolean = false;
   @State desktopLyricSupported: boolean = false;
+  @State albumArtAuto: boolean = true;
+  @State albumArtSource: string = 'auto';
   @State pairedName: string = '';
   @State storageBusy: boolean = false;
   @State storageAudio: string = '—';
@@ -145,7 +148,24 @@ struct SettingsPage {
     this.lyricFocusSizeMode = await AppSettings.lyricFocusSizeMode();
     this.desktopLyricSupported = PlayerService.get().isDesktopLyricSupported();
     this.desktopLyric = await AppSettings.desktopLyricEnabled();
+    this.albumArtAuto = await AppSettings.albumArtAutoDownload();
+    this.albumArtSource = await AppSettings.albumArtSource();
     this.accentColor = await AppSettings.accentColor();
+  }
+
+  private albumArtSourceLabel(mode: string): string {
+    if (mode === 'musicbrainz') {
+      return 'MusicBrainz';
+    }
+    if (mode === 'china') {
+      return '国内源';
+    }
+    return '自动';
+  }
+
+  private pickAlbumArtSource(mode: AlbumArtSourceMode): void {
+    this.albumArtSource = mode;
+    void AppSettings.setAlbumArtSource(mode);
   }
 
   private bilingualLabel(mode: string): string {
@@ -302,6 +322,65 @@ struct SettingsPage {
               .onClick(() => {
                 void this.cleanupStorage();
               })
+            }
+            .width('100%')
+            .borderRadius(16)
+            .backgroundColor($r('app.color.card_background'))
+            .clip(true)
+
+            Text('专辑封面')
+              .fontSize(13)
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
+              .margin({ top: 8, bottom: 4, left: 4 })
+
+            Column({ space: 0 }) {
+              Row() {
+                Column({ space: 2 }) {
+                  Text('自动下载封面')
+                    .fontSize(15)
+                    .fontColor($r('app.color.text_primary'))
+                    .width('100%')
+                  Text('播放无封面歌曲时在线搜索；先 MusicBrainz，失败后国内源')
+                    .fontSize(12)
+                    .fontColor($r('app.color.text_secondary'))
+                    .width('100%')
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                .padding({ right: 12 })
+                Toggle({ type: ToggleType.Switch, isOn: this.albumArtAuto })
+                  .selectedColor(this.accentColor)
+                  .onChange((on: boolean) => {
+                    this.albumArtAuto = on;
+                    void AppSettings.setAlbumArtAutoDownload(on);
+                  })
+              }
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+
+              Divider().color($r('app.color.divider'))
+
+              Column({ space: 8 }) {
+                Text('封面来源')
+                  .fontSize(15)
+                  .fontColor($r('app.color.text_primary'))
+                  .width('100%')
+                Row({ space: 8 }) {
+                  ForEach(['auto', 'musicbrainz', 'china'], (mode: string) => {
+                    Text(this.albumArtSourceLabel(mode))
+                      .fontSize(12)
+                      .fontColor(this.albumArtSource === mode ? '#FFFFFFFF' : $r('app.color.text_secondary'))
+                      .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+                      .borderRadius(14)
+                      .backgroundColor(this.albumArtSource === mode ? this.accentColor : '#12000000')
+                      .onClick(() => this.pickAlbumArtSource(mode as AlbumArtSourceMode))
+                  }, (mode: string) => `aa_${mode}`)
+                }
+                .width('100%')
+              }
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 14, bottom: 14 })
             }
             .width('100%')
             .borderRadius(16)

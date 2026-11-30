@@ -38,6 +38,31 @@ function toHex(value: number): string {
   return text.length === 1 ? `0${text}` : text;
 }
 
+function parseHexRgb(hex: string): Rgb | null {
+  const raw: string = hex.startsWith('#') ? hex.substring(1) : hex;
+  if (raw.length === 6) {
+    const rgb = new Rgb();
+    rgb.r = Number.parseInt(raw.substring(0, 2), 16);
+    rgb.g = Number.parseInt(raw.substring(2, 4), 16);
+    rgb.b = Number.parseInt(raw.substring(4, 6), 16);
+    if (Number.isNaN(rgb.r) || Number.isNaN(rgb.g) || Number.isNaN(rgb.b)) {
+      return null;
+    }
+    return rgb;
+  }
+  if (raw.length === 8) {
+    const rgb = new Rgb();
+    rgb.r = Number.parseInt(raw.substring(2, 4), 16);
+    rgb.g = Number.parseInt(raw.substring(4, 6), 16);
+    rgb.b = Number.parseInt(raw.substring(6, 8), 16);
+    if (Number.isNaN(rgb.r) || Number.isNaN(rgb.g) || Number.isNaN(rgb.b)) {
+      return null;
+    }
+    return rgb;
+  }
+  return null;
+}
+
 function toRgb(color: effectKit.Color): Rgb {
   const rgb = new Rgb();
   rgb.r = color.red;
@@ -49,6 +74,28 @@ function toRgb(color: effectKit.Color): Rgb {
 export class CoverService {
   private static paletteCache: Map<string, CoverPalette> = new Map<string, CoverPalette>();
   private static readonly CACHE_LIMIT: number = 120;
+  /** 主色亮度策略变更时递增，避免沿用过暗的旧缓存。 */
+  private static readonly PALETTE_VERSION: number = 3;
+
+  /** 按比例压暗 `#RRGGBB` / `#AARRGGBB`，amount 0–1。 */
+  static darken(hex: string, amount: number): string {
+    const rgb: Rgb | null = parseHexRgb(hex);
+    if (rgb === null) {
+      return hex;
+    }
+    const factor: number = 1 - clamp(amount, 0, 1);
+    return `#${toHex(rgb.r * factor)}${toHex(rgb.g * factor)}${toHex(rgb.b * factor)}`;
+  }
+
+  /** 给 `#RRGGBB` 加上 ArkUI 的 `#AARRGGBB` 透明度。 */
+  static withAlpha(hex: string, alpha: number): string {
+    const rgb: Rgb | null = parseHexRgb(hex);
+    if (rgb === null) {
+      return hex;
+    }
+    const aa: string = toHex(clamp(alpha, 0, 1) * 255);
+    return `#${aa}${toHex(rgb.r)}${toHex(rgb.g)}${toHex(rgb.b)}`;
+  }
 
   /**
    * 从封面提取主色并转换成适合做背景的深浅两个颜色。
@@ -57,7 +104,8 @@ export class CoverService {
     if (coverPath.length === 0) {
       return CoverPalette.defaults();
     }
-    const cached: CoverPalette | undefined = CoverService.paletteCache.get(coverPath);
+    const cacheKey: string = `${CoverService.PALETTE_VERSION}:${coverPath}`;
+    const cached: CoverPalette | undefined = CoverService.paletteCache.get(cacheKey);
     if (cached !== undefined) {
       return cached;
     }
@@ -70,15 +118,16 @@ export class CoverService {
       const main: Rgb = toRgb(colorPicker.getMainColorSync());
       const average: Rgb = toRgb(colorPicker.getAverageColor());
       const vivid: Rgb = toRgb(colorPicker.getHighestSaturationColor());
+      // primary = 封面下氛围光（中亮）；secondary = 底部收束，仍带色相。
       const palette = new CoverPalette(
-        scaleToLuminance(main, 0.34),
-        scaleToLuminance(average, 0.07),
-        scaleToLuminance(vivid, 0.58)
+        scaleToLuminance(main, 0.40),
+        scaleToLuminance(average, 0.16),
+        scaleToLuminance(vivid, 0.62)
       );
       if (CoverService.paletteCache.size >= CoverService.CACHE_LIMIT) {
         CoverService.paletteCache.clear();
       }
-      CoverService.paletteCache.set(coverPath, palette);
+      CoverService.paletteCache.set(cacheKey, palette);
       return palette;
     } catch (error) {
       Logger.warn(TAG, `extract palette failed: ${JSON.stringify(error)}`);

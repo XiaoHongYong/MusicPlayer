@@ -9,6 +9,8 @@ const KEY_LYRIC_FOCUS_SIZE = 'settings.lyric_focus_size';
 const KEY_DESKTOP_LYRIC = 'settings.desktop_lyric';
 const KEY_ACCENT = 'settings.accent_color';
 const KEY_NP_ACTION_MODE = 'settings.now_playing_action_mode';
+const KEY_ALBUM_ART_AUTO = 'settings.album_art_auto_download';
+const KEY_ALBUM_ART_SOURCE = 'settings.album_art_source';
 
 /** 双语歌词布局：上下 / 并排 / 仅原文。 */
 export type LyricBilingualMode = 'stack' | 'side' | 'original';
@@ -18,6 +20,9 @@ export type LyricFocusSizeMode = 'uniform' | 'enlarge';
 
 /** 正在播放页右侧操作：收藏 / 星级评分。 */
 export type NowPlayingActionMode = 'like' | 'rating';
+
+/** 在线封面来源：自动 / 仅 MusicBrainz / 仅国内。 */
+export type AlbumArtSourceMode = 'auto' | 'musicbrainz' | 'china';
 
 /**
  * 应用偏好（存 app_state）。设置页读写，播放侧读取。
@@ -102,5 +107,28 @@ export class AppSettings {
 
   static async setNowPlayingActionMode(mode: NowPlayingActionMode): Promise<void> {
     await AppStateRepository.set(KEY_NP_ACTION_MODE, mode);
+  }
+
+  /** 无封面时自动在线搜索下载。默认开。 */
+  static async albumArtAutoDownload(): Promise<boolean> {
+    const text = await AppStateRepository.get(KEY_ALBUM_ART_AUTO);
+    return text !== '0';
+  }
+
+  static async setAlbumArtAutoDownload(on: boolean): Promise<void> {
+    await AppStateRepository.set(KEY_ALBUM_ART_AUTO, on ? '1' : '0');
+  }
+
+  /** 封面来源：自动 / 仅 MusicBrainz / 仅国内。默认自动。 */
+  static async albumArtSource(): Promise<AlbumArtSourceMode> {
+    const text = await AppStateRepository.get(KEY_ALBUM_ART_SOURCE);
+    if (text === 'musicbrainz' || text === 'china' || text === 'auto') {
+      return text;
+    }
+    return 'auto';
+  }
+
+  static async setAlbumArtSource(mode: AlbumArtSourceMode): Promise<void> {
+    await AppStateRepository.set(KEY_ALBUM_ART_SOURCE, mode);
   }
 }

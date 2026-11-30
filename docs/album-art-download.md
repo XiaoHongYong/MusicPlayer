@@ -56,3 +56,17 @@
 ## 注意
 
 新增 `MPlayerUI/*.cpp` 后须 `./build.sh -g` 再编译。CMake 用 `aux_source_directory`，不重新生成工程会链接不到新符号。
+
+## 鸿蒙端
+
+对齐桌面搜索与回退顺序；切歌触发在 `PlayerService.loadCurrent` → `AlbumArtAutoDownloadService.tryForTrack`。
+
+| 文件 | 作用 |
+|---|---|
+| `ohos/.../service/AlbumArtAutoDownloadService.ets` | 切歌入队、内嵌抽取优先、5s 限速、落盘、通知 |
+| `ohos/.../service/albumart/*` | 候选提取、HTTP、MusicBrainz、国内源 |
+| `ohos/.../db/AlbumArtSearchHistoryRepository.ets` | 30 天搜索历史 |
+| `ohos/.../common/AppSettings.ets` | `albumArtAutoDownload` / `albumArtSource` |
+| `ohos/.../pages/SettingsPage.ets` | 「专辑封面」开关与来源 |
+
+落盘：`{filesDir}/covers/{trackId}.jpg`，写 `cover_path`；不移植「歌曲同目录」与手动日志对话框。
