@@ -283,8 +283,13 @@ int cbFileBegin(void *userdata, const char *meta_json) {
     if (!st || !meta_json) {
         return -1;
     }
+    if (st->filesRoot.empty()) {
+        OH_LOG_ERROR(LOG_APP, "file_begin failed: filesRoot empty");
+        return -1;
+    }
     std::string fileId = jsonExtractString(meta_json, "file_id");
     if (fileId.empty()) {
+        OH_LOG_ERROR(LOG_APP, "file_begin failed: empty file_id in meta");
         return -1;
     }
     ensureDir(st->filesRoot);
@@ -537,8 +542,15 @@ napi_value InitClient(napi_env env, napi_callback_info info) {
 
     std::lock_guard<std::mutex> lock(g_mu);
     if (g_client) {
+        // 复用句柄时仍刷新 filesRoot，避免首次创建时目录未就绪。
+        if (!g_fileState) {
+            g_fileState = new FileClientState();
+        }
+        g_fileState->filesRoot = dataDir + "files/";
+        ensureDir(g_fileState->filesRoot);
         g_lastError.clear();
-        OH_LOG_INFO(LOG_APP, "initClient reuse existing handle dir=%{public}s", dataDir.c_str());
+        OH_LOG_INFO(LOG_APP, "initClient reuse existing handle dir=%{public}s files=%{public}s",
+                    dataDir.c_str(), g_fileState->filesRoot.c_str());
         return MakeBool(env, true);
     }
     OH_LOG_INFO(LOG_APP, "initClient create dir=%{public}s name=%{public}s", dataDir.c_str(),
@@ -547,6 +559,7 @@ napi_value InitClient(napi_env env, napi_callback_info info) {
     if (g_fileState) {
         g_fileState->filesRoot = dataDir + "files/";
         ensureDir(g_fileState->filesRoot);
+        OH_LOG_INFO(LOG_APP, "initClient filesRoot=%{public}s", g_fileState->filesRoot.c_str());
     }
     g_client = lansync_client_create(dataDir.c_str(), displayName.c_str(), "phone", cb);
     if (!g_client) {
@@ -902,22 +915,28 @@ void DownloadExecute(napi_env /*env*/, void *data) {
         std::lock_guard<std::mutex> lock(g_fileState->mu);
         path = g_fileState->lastCompletedPath;
     }
-    if (!path.empty()) {
-        // 把本地路径塞进摘要，方便 ArkTS 更新曲库
-        if (w->json.size() >= 2 && w->json.back() == '}') {
-            w->json.pop_back();
-            if (w->json.back() != '{') {
-                w->json.push_back(',');
-            }
-            w->json += "\"path\":\"";
-            for (char c : path) {
-                if (c == '\\' || c == '"') {
-                    w->json.push_back('\\');
-                }
-                w->json.push_back(c);
-            }
-            w->json += "\"}";
+    if (path.empty()) {
+        w->ok = false;
+        w->error = "download completed but local path empty (file_begin/filesRoot?)";
+        OH_LOG_ERROR(LOG_APP, "downloadFile missing path id=%{public}s filesRoot=%{public}s",
+                     w->fileId.c_str(),
+                     g_fileState ? g_fileState->filesRoot.c_str() : "(null)");
+        return;
+    }
+    // 把本地路径塞进摘要，方便 ArkTS 更新曲库
+    if (w->json.size() >= 2 && w->json.back() == '}') {
+        w->json.pop_back();
+        if (w->json.back() != '{') {
+            w->json.push_back(',');
         }
+        w->json += "\"path\":\"";
+        for (char c : path) {
+            if (c == '\\' || c == '"') {
+                w->json.push_back('\\');
+            }
+            w->json.push_back(c);
+        }
+        w->json += "\"}";
     }
     OH_LOG_INFO(LOG_APP, "downloadFile ok %{public}s", w->json.c_str());
 #endif

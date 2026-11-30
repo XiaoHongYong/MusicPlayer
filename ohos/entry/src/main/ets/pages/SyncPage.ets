@@ -105,6 +105,25 @@ struct SyncPage {
     this.refreshFromService();
   }
 
+  private confirmUnpair(): void {
+    AlertDialog.show({
+      title: '解除配对',
+      message: '确定解除与此服务器的配对？解除后需重新加入才能同步。',
+      primaryButton: {
+        value: '取消',
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: '解除配对',
+        fontColor: '#FF4D4F',
+        action: () => {
+          void this.onUnpair();
+        }
+      }
+    });
+  }
+
   private async onUnpair(): Promise<void> {
     await this.sync.unpair();
     this.refreshFromService();
@@ -266,7 +285,7 @@ struct SyncPage {
                   .backgroundColor(Color.Transparent)
                   .fontColor($r('app.color.text_secondary'))
                   .onClick(() => {
-                    void this.onUnpair();
+                    this.confirmUnpair();
                   })
               }
               .width('100%')

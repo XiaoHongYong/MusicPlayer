@@ -63,13 +63,18 @@ export struct AppSideMenu {
   }
 
   private navigateTo(page: SideMenuPage): void {
+    // 启动页是正在播放：媒体库用 push；从媒体库回正在播放用 back。
     if (page === 'library') {
-      router.back({ url: 'pages/Index' });
+      if (this.current === 'nowPlaying') {
+        router.pushUrl({ url: 'pages/Index' });
+      } else {
+        router.replaceUrl({ url: 'pages/Index' });
+      }
       return;
     }
     if (page === 'nowPlaying') {
       if (this.current === 'library') {
-        router.pushUrl({ url: 'pages/NowPlaying' });
+        router.back();
       } else {
         router.replaceUrl({ url: 'pages/NowPlaying' });
       }

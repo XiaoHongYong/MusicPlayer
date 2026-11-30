@@ -5,6 +5,7 @@ import { MlLyricsInfo, MlSearchResult } from '../protocol/MlTypes';
 import { LyricDocument } from '../model/Lyric';
 import { LyricRepository } from '../db/LyricRepository';
 import { LrcParser } from './LrcParser';
+import { LyricEvents } from './LyricEvents';
 import { LyricService } from './LyricService';
 import { PlayerService } from './PlayerService';
 
@@ -75,6 +76,7 @@ export class LyricSearchService {
       await LyricRepository.save(trackId, content, 'online');
       LyricService.clearCache(trackId);
       await PlayerService.get().reloadLyrics(trackId);
+      LyricEvents.notify(trackId);
       return true;
     } catch (error) {
       Logger.error(TAG, `applyContent failed: ${JSON.stringify(error)}`);

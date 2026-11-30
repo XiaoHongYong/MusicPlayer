@@ -40,8 +40,9 @@ export NODE_HOME=/Applications/DevEco-Studio.app/Contents/tools/node
 - 收藏：列表长按菜单收藏，播放页收藏按钮。
 - 全屏播放页：封面呼吸、封面主色背景、柔和光晕；左右滑动或点击顶部“正在播放”文字在封面和歌词之间切换；底部播控贴到屏幕最底部。
 - 统一侧滑菜单：播放页与媒体库左上角打开，含媒体库、正在播放、同步、设置。
-- 歌词：沉浸式逐行高亮与上下行淡化、双语歌词、自动滚动、手动滚动后暂停跟随并显示“回到当前”、点击跳转；悬浮工具栏提供在线搜索和偏移滑杆，触摸歌词区域时显示、3 秒无操作后隐藏。无歌词时可导入本地 LRC。
-- 在线歌词：暗色搜索页、自动带入当前歌曲信息、LRC 格式过滤、结果预览后再应用、加载更多（MiniLyrics / `MLProtocol`，与电脑版同一歌词源）。
+- 启动默认进入正在播放页，并默认显示歌词；封面与歌词可左右滑动或点击顶部文字切换。
+- 歌词：沉浸式逐行高亮与上下行淡化、双语歌词、自动滚动、手动滚动后暂停跟随并显示“回到当前”、点击跳转；悬浮工具栏提供在线搜索和偏移滑杆，触摸歌词区域时显示、3 秒无操作后隐藏。
+- 在线歌词：切歌后若无歌词则自动搜索，仅当歌手与标题都匹配（匹配分 ≥ 60）时下载；搜索结果缓存 30 天。也可手动搜索（MiniLyrics / `MLProtocol`）。搜索页「搜索」旁有「无歌词」，可清除错误歌词并停止自动搜索。
 - 后台播放：AVSession 系统播控、锁屏信息、耳机按键、`AUDIO_PLAYBACK` 后台长任务、音频中断处理。
 - 状态恢复：重新打开应用后恢复播放队列、当前歌曲、进度、播放模式和音量。
 
@@ -59,7 +60,7 @@ export NODE_HOME=/Applications/DevEco-Studio.app/Contents/tools/node
 
 ## 数据与文件
 
-- 数据库：`music_library.db`（应用沙箱），包含 `tracks`、`playlists`、`playlist_tracks`、`play_history`、`lyrics`、`app_state`。
+- 数据库：`music_library.db`（应用沙箱），包含 `tracks`、`playlists`、`playlist_tracks`、`play_history`、`lyrics`、`lyric_search_cache`、`app_state`。
 - 音频副本：`<filesDir>/music/`。
 - 封面缩略图：`<filesDir>/covers/`。
 - 播放队列和进度：`app_state` 表。

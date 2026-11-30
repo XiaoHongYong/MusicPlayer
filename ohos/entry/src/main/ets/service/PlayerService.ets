@@ -14,6 +14,7 @@ import { MusicDatabase } from '../db/MusicDatabase';
 import { SessionService, SessionCallbacks } from './SessionService';
 import { BackgroundService } from './BackgroundService';
 import { LyricService } from './LyricService';
+import { LyricAutoSearchService } from './LyricAutoSearchService';
 import { CoverService } from './CoverService';
 import { LibraryEvents } from './LibraryEvents';
 
@@ -64,6 +65,11 @@ export class PlayerService {
   private initialized: boolean = false;
   private completing: boolean = false;
   private resumeAfterInterrupt: boolean = false;
+  // waitForState 挂起时的期望状态；不能再额外 on/off stateChange（官方：多次 on 仅最后一次生效，off 会清空全部回调）。
+  private stateWaitExpected: media.AVPlayerState | null = null;
+  private stateWaitResolve: (() => void) | null = null;
+  private stateWaitReject: ((error: Error) => void) | null = null;
+  private stateWaitTimer: number = -1;
 
   async init(context: common.UIAbilityContext): Promise<void> {
     if (this.initialized) {
@@ -462,8 +468,32 @@ export class PlayerService {
     if (index < 0 || index >= this.queue.length) {
       return;
     }
+    // 点选当前曲且播放器仍可用：未在播放时直接 play，避免无意义的重新加载。
+    if (index === this.currentIndex && this.player !== null) {
+      const state: string = this.player.state;
+      if (state === 'playing') {
+        return;
+      }
+      if (state === 'paused' || state === 'prepared' || state === 'completed') {
+        try {
+          await this.player.play();
+          this.status = PlayerStatus.PLAYING;
+          this.recordPlay(this.queue[index]);
+          if (this.context !== null) {
+            await BackgroundService.start(this.context);
+          }
+          this.emit();
+          this.saveState();
+          return;
+        } catch (error) {
+          Logger.warn(TAG, `resume current queue item failed: ${JSON.stringify(error)}`);
+          // 回退到完整加载流程。
+        }
+      }
+    }
     this.currentIndex = index;
     this.recorded = false;
+    // 无论当前是暂停还是停止，点选队列歌曲都自动开始播放。
     await this.loadCurrent(true, 0);
   }
 
@@ -551,6 +581,8 @@ export class PlayerService {
     this.lyricIndex = -2;
     this.emit();
     this.refreshSessionMetadata(track);
+    // 无歌词时后台自动搜索；结果缓存 30 天，匹配度达标才下载。
+    void LyricAutoSearchService.tryForTrack(track);
 
     const player: media.AVPlayer = await this.ensurePlayer();
     if (token !== this.loadToken) {
@@ -561,8 +593,23 @@ export class PlayerService {
         await player.reset();
       }
       this.closeFd();
+      // 局域网同步曲目尚未落盘：不要标 missing，否则永远进不了下载队列。
+      if (track.filePath.length === 0) {
+        Logger.warn(TAG,
+          track.syncFileId.length > 0
+            ? `play skipped: audio not downloaded yet id=${track.id}`
+            : `play skipped: empty file path id=${track.id}`);
+        this.status = PlayerStatus.ERROR;
+        this.emit();
+        return;
+      }
       if (!fs.accessSync(track.filePath)) {
-        await TrackRepository.setMissing(track.id);
+        // 仅对「曾经有路径但文件丢了」标 missing；仍保留 sync_file_id 以便重新下载。
+        if (track.syncFileId.length === 0) {
+          await TrackRepository.setMissing(track.id);
+        } else {
+          await TrackRepository.setFilePath(track.id, '', track.fileSize);
+        }
         Logger.error(TAG, `file missing: ${track.filePath}`);
         this.status = PlayerStatus.ERROR;
         this.emit();
@@ -642,6 +689,8 @@ export class PlayerService {
   }
 
   private onStateChange(state: media.AVPlayerState): void {
+    // 先兑现 waitForState，保持唯一的 stateChange 监听不被替换/清空。
+    this.notifyStateWait(state);
     switch (state) {
       case 'playing':
         this.status = PlayerStatus.PLAYING;
@@ -879,6 +928,7 @@ export class PlayerService {
 
   private async releasePlayer(): Promise<void> {
     this.loadToken++;
+    this.rejectStateWait(new Error('AVPlayer released'));
     if (this.player !== null) {
       try {
         await this.player.reset();
@@ -891,6 +941,10 @@ export class PlayerService {
     this.closeFd();
   }
 
+  /**
+   * 等待 AVPlayer 进入指定状态。必须复用 createPlayer 里注册的唯一 stateChange 回调，
+   * 不能在这里再次 on/off：多次注册仅最后一次生效，off 会移除全部监听，导致 completed 丢失。
+   */
   private waitForState(expected: media.AVPlayerState): Promise<void> {
     const player: media.AVPlayer | null = this.player;
     if (player === null) {
@@ -899,27 +953,55 @@ export class PlayerService {
     if (player.state === expected) {
       return Promise.resolve();
     }
+    this.rejectStateWait(new Error('wait for player state cancelled'));
     return new Promise<void>((resolve, reject) => {
-      let settled: boolean = false;
-      const handler = (state: media.AVPlayerState): void => {
-        if (state === expected) {
-          settled = true;
-          player.off('stateChange', handler);
-          resolve();
-        } else if (state === 'error') {
-          settled = true;
-          player.off('stateChange', handler);
-          reject(new Error('AVPlayer entered error state'));
-        }
-      };
-      player.on('stateChange', handler);
-      setTimeout(() => {
-        if (!settled) {
-          player.off('stateChange', handler);
+      this.stateWaitExpected = expected;
+      this.stateWaitResolve = resolve;
+      this.stateWaitReject = reject;
+      this.stateWaitTimer = setTimeout(() => {
+        if (this.stateWaitExpected === expected) {
+          this.clearStateWait();
           reject(new Error('wait for player state timeout'));
         }
       }, 4000);
     });
+  }
+
+  private notifyStateWait(state: media.AVPlayerState): void {
+    if (this.stateWaitExpected === null) {
+      return;
+    }
+    if (state === this.stateWaitExpected) {
+      const resolve: (() => void) | null = this.stateWaitResolve;
+      this.clearStateWait();
+      if (resolve !== null) {
+        resolve();
+      }
+      return;
+    }
+    if (state === 'error') {
+      this.rejectStateWait(new Error('AVPlayer entered error state'));
+    }
+  }
+
+  private rejectStateWait(error: Error): void {
+    const reject: ((err: Error) => void) | null = this.stateWaitReject;
+    if (reject === null) {
+      this.clearStateWait();
+      return;
+    }
+    this.clearStateWait();
+    reject(error);
+  }
+
+  private clearStateWait(): void {
+    if (this.stateWaitTimer !== -1) {
+      clearTimeout(this.stateWaitTimer);
+      this.stateWaitTimer = -1;
+    }
+    this.stateWaitExpected = null;
+    this.stateWaitResolve = null;
+    this.stateWaitReject = null;
   }
 
   private static parseInt(text: string, fallback: number): number {

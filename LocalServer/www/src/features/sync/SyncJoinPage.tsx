@@ -444,7 +444,15 @@ export function SyncJoinPage() {
                       )}
                       <span className="ml-2">{t('Sync now')}</span>
                     </Button>
-                    <Button type="button" variant="ghost" disabled={busy} onClick={() => unpairM.mutate()}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => {
+                        if (!window.confirm(t('Unpair from this server?'))) return;
+                        unpairM.mutate();
+                      }}
+                    >
                       <Unplug size={14} />
                       <span className="ml-2">{t('Unpair')}</span>
                     </Button>

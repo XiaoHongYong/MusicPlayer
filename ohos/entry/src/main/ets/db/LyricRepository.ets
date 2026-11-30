@@ -69,4 +69,25 @@ export class LyricRepository {
     const store: relationalStore.RdbStore = MusicDatabase.storeOrThrow();
     await store.executeSql('DELETE FROM lyrics WHERE track_id = ?', [trackId]);
   }
+
+  /** 标记为无歌词，阻止自动搜索；保留已有偏移量。 */
+  static async markNone(trackId: string): Promise<void> {
+    const store: relationalStore.RdbStore = MusicDatabase.storeOrThrow();
+    const existing: LyricRecord | null = await LyricRepository.get(trackId);
+    const offsetMs: number = existing === null ? 0 : existing.offsetMs;
+    if (existing === null) {
+      await store.executeSql(
+        'INSERT INTO lyrics (track_id, content, offset_ms, source, updated_at) VALUES (?, ?, ?, ?, ?)',
+        [trackId, '', offsetMs, 'none', Date.now()]);
+    } else {
+      await store.executeSql(
+        'UPDATE lyrics SET content = ?, source = ?, updated_at = ? WHERE track_id = ?',
+        ['', 'none', Date.now(), trackId]);
+    }
+  }
+
+  static async isMarkedNone(trackId: string): Promise<boolean> {
+    const record: LyricRecord | null = await LyricRepository.get(trackId);
+    return record !== null && record.source === 'none';
+  }
 }

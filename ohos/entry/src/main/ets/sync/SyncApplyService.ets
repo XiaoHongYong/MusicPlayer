@@ -68,6 +68,7 @@ export class SyncApplyService {
         return '{"status":"rejected","code":"bad_json","message":"items not array"}';
       }
       let applied = 0;
+      let withFileId = 0;
       for (let i = 0; i < items.length; i++) {
         const ent = items[i];
         if (`${ent.collection ?? ''}` !== 'music_tracks') {
@@ -78,13 +79,18 @@ export class SyncApplyService {
           continue;
         }
         const track = trackFromPayload(id, ent.payload ?? {}, ent.updated_at ?? 0);
+        if (track.syncFileId.length > 0) {
+          withFileId += 1;
+        } else {
+          Logger.warn(TAG, `snapshot track missing file_id id=${id} title=${track.title}`);
+        }
         await TrackRepository.upsertFromSync(track);
         applied += 1;
       }
       if (applied > 0) {
         LibraryEvents.notify();
       }
-      Logger.info(TAG, `applySnapshot applied=${applied}`);
+      Logger.info(TAG, `applySnapshot applied=${applied} withFileId=${withFileId}`);
       return '{"status":"applied"}';
     } catch (e) {
       Logger.error(TAG, `applySnapshot failed: ${e}`);

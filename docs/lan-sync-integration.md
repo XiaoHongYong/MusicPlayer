@@ -124,7 +124,7 @@ NAPI 模块 `lansync` 封装 FFI；ArkTS `SyncService` 驱动 `SyncPage`。
 | `track_no` `year` `genre` | 可选 |
 | `source_path` | 桌面本地路径（手机仅作展示/去重） |
 | `file_size` `added_at` `rating` `play_count` `deleted` | 元数据；`rating` 已归一到 0–5 |
-| `file_id` | 音频传输键：`music_hash` 或 `path:…`；客户端按此下载分块文件 |
+| `file_id` | 音频传输键：优先 `media:{Media::ID}`；兼容旧的 `path:…` / `musicHash` |
 
 ## 鸿蒙集成点
 

@@ -1,7 +1,7 @@
 {
   "src": [
-    "pages/Index",
     "pages/NowPlaying",
+    "pages/Index",
     "pages/CollectionPage",
     "pages/PlaylistPage",
     "pages/QueuePage",

@@ -95,6 +95,16 @@ export class LyricService {
     LyricService.cache.delete(trackId);
   }
 
+  /** 标记无歌词（含歌词错误时清除），并清空内存缓存。 */
+  static async markAsNone(trackId: string): Promise<void> {
+    await LyricRepository.markNone(trackId);
+    LyricService.cache.delete(trackId);
+  }
+
+  static async isMarkedNone(trackId: string): Promise<boolean> {
+    return LyricRepository.isMarkedNone(trackId);
+  }
+
   private static readTextFile(uri: string): string {
     const file: fs.File = fs.openSync(uri, fs.OpenMode.READ_ONLY);
     try {

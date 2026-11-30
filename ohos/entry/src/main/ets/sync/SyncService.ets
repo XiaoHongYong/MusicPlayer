@@ -711,23 +711,37 @@ class SyncServerFacade {
       this.setProgress('syncing', '正在同步媒体库…', 'syncing');
       this.applySummary(summary || '{}');
       this.setProgress('syncing', '正在下载音频…', 'syncing');
-      const files = await SyncFileService.downloadPending((done, total, title) => {
-        if (gen !== this.syncGeneration) {
-          return;
-        }
-        if (total <= 0) {
-          return;
-        }
-        const label = title.length > 0 ? title : '音频';
-        this.setProgress('syncing', `下载音频 ${done + 1}/${total}：${label}`, 'syncing');
-      }, 30);
+      const files = await SyncFileService.downloadPending(
+        (done, total, title) => {
+          if (gen !== this.syncGeneration) {
+            return;
+          }
+          if (total <= 0) {
+            return;
+          }
+          const label = title.length > 0 ? title : '音频';
+          this.setProgress('syncing', `下载音频 ${done + 1}/${total}：${label}`, 'syncing');
+        },
+        20,
+        () => gen === this.syncGeneration
+      );
       if (gen !== this.syncGeneration) {
         return false;
       }
       const detail = this.resultDetail();
-      const fileNote = files.ok + files.fail > 0
-        ? `；音频成功 ${files.ok}，失败 ${files.fail}`
-        : '';
+      let fileNote = '';
+      if (files.ok + files.fail > 0 || files.pendingLeft > 0) {
+        fileNote = `；音频成功 ${files.ok}，失败 ${files.fail}`;
+        if (files.pendingLeft > 0) {
+          fileNote += `，待下载 ${files.pendingLeft}`;
+        }
+        if (files.fail > 0 && files.lastError.length > 0) {
+          fileNote += `（${files.lastError}）`;
+          this.lastError = files.lastError;
+        }
+      } else {
+        fileNote = '；无需下载音频';
+      }
       this.setProgress('done', `${detail}${fileNote}`, 'ready');
       return true;
     } catch (e) {

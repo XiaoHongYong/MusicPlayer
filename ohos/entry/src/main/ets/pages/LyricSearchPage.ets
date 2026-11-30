@@ -2,10 +2,15 @@ import { promptAction, router } from '@kit.ArkUI';
 import { Format } from '../common/Format';
 import { NavigationState } from '../common/NavigationState';
 import { SystemBars } from '../common/SystemBars';
-import { LyricLine } from '../model/Lyric';
+import { LyricDocument, LyricLine, LyricRecord } from '../model/Lyric';
 import { Track, trackArtist, trackTitle } from '../model/Track';
+import { LyricRepository } from '../db/LyricRepository';
+import { LyricSearchCacheEntry, LyricSearchCacheRepository } from '../db/LyricSearchCacheRepository';
 import { TrackRepository } from '../db/TrackRepository';
+import { LyricEvents } from '../service/LyricEvents';
+import { LyricService } from '../service/LyricService';
 import { LyricContent, LyricSearchService } from '../service/LyricSearchService';
+import { PlayerService } from '../service/PlayerService';
 import { MlLyricsInfo, MlSearchResult } from '../protocol/MlTypes';
 import { AppIcon } from '../components/Icons';
 import { CoverImage } from '../components/CoverImage';
@@ -36,6 +41,14 @@ struct LyricSearchPage {
   @State trackArtist: string = '';
   @State trackCover: string = '';
 
+  /** 当前歌曲已关联的本地歌词（不含标记为无歌词）。 */
+  @State hasLocalLyrics: boolean = false;
+  @State localSourceLabel: string = '';
+  @State localFormatLabel: string = '';
+  @State localSynced: boolean = false;
+  @State localLineCount: number = 0;
+  private localLines: LyricLine[] = [];
+
   @State previewVisible: boolean = false;
   @State previewLoading: boolean = false;
   @State previewError: string = '';
@@ -47,9 +60,11 @@ struct LyricSearchPage {
   @State previewArtistText: string = '';
   @State previewDownloads: number = 0;
   @State previewStars: number = 0;
+  @State previewIsLocal: boolean = false;
   @State applying: boolean = false;
 
   private trackId: string = '';
+  private localContent: string = '';
   private previewInfo: MlLyricsInfo | null = null;
   private previewToken: number = 0;
   private searchToken: number = 0;
@@ -59,9 +74,37 @@ struct LyricSearchPage {
     this.artist = NavigationState.lyricSearchArtist;
     this.title = NavigationState.lyricSearchTitle;
     SystemBars.applyNowPlaying();
-    this.loadTrack();
-    if (this.title.length > 0 || this.artist.length > 0) {
-      this.runSearch(0, false);
+    void this.bootstrap();
+  }
+
+  /** 先展示本地歌词与上次搜索缓存；无缓存时再联网搜索。 */
+  private async bootstrap(): Promise<void> {
+    await this.loadTrack();
+    await this.loadLocalLyrics();
+    const restored: boolean = await this.restoreCachedResults();
+    if (!restored && (this.title.length > 0 || this.artist.length > 0)) {
+      await this.runSearch(0, false);
+    }
+  }
+
+  private async restoreCachedResults(): Promise<boolean> {
+    if (this.artist.trim().length === 0 && this.title.trim().length === 0) {
+      return false;
+    }
+    try {
+      const cached: LyricSearchCacheEntry | null =
+        await LyricSearchCacheRepository.get(this.artist, this.title);
+      if (cached === null) {
+        return false;
+      }
+      this.results = cached.files;
+      this.pageCount = cached.pageCount;
+      this.curPage = cached.curPage;
+      this.hasSearched = true;
+      this.message = cached.files.length === 0 ? '没有找到匹配的歌词' : '';
+      return true;
+    } catch (_error) {
+      return false;
     }
   }
 
@@ -86,6 +129,77 @@ struct LyricSearchPage {
       this.trackTitle = trackTitle(track);
       this.trackArtist = trackArtist(track);
       this.trackCover = track.coverPath;
+    }
+  }
+
+  private async loadLocalLyrics(): Promise<void> {
+    this.hasLocalLyrics = false;
+    this.localContent = '';
+    this.localLines = [];
+    this.localSourceLabel = '';
+    this.localFormatLabel = '';
+    this.localSynced = false;
+    this.localLineCount = 0;
+    if (this.trackId.length === 0) {
+      return;
+    }
+    const record: LyricRecord | null = await LyricRepository.get(this.trackId);
+    if (record === null || record.source === 'none' || record.content.trim().length === 0) {
+      return;
+    }
+    const document: LyricDocument = await LyricService.load(this.trackId);
+    if (document.lines.length === 0) {
+      return;
+    }
+    this.localContent = record.content;
+    this.localLines = document.lines.slice(0);
+    this.hasLocalLyrics = true;
+    this.localSynced = document.synced;
+    this.localLineCount = document.lines.length;
+    this.localSourceLabel = LyricSearchPage.sourceLabel(record.source);
+    this.localFormatLabel = document.synced ? '本地 LRC' : '本地 TXT';
+  }
+
+  private static sourceLabel(source: string): string {
+    if (source === 'online') {
+      return '已下载';
+    }
+    if (source === 'import') {
+      return '已导入';
+    }
+    return '本地';
+  }
+
+  private resultCountText(): string {
+    const online: number = this.visibleResults().length;
+    const total: number = online + (this.hasLocalLyrics ? 1 : 0);
+    if (total <= 0) {
+      return '';
+    }
+    if (this.hasLocalLyrics) {
+      return `共 ${total} 条（含本地）`;
+    }
+    return `共 ${online} 条`;
+  }
+
+  /** 歌词不对或纯伴奏：清除当前歌词并阻止后续自动搜索。 */
+  private async markNoLyrics(): Promise<void> {
+    if (this.trackId.length === 0) {
+      promptAction.showToast({ message: '当前没有可标记的歌曲' });
+      return;
+    }
+    try {
+      await LyricService.markAsNone(this.trackId);
+      await PlayerService.get().reloadLyrics(this.trackId);
+      LyricEvents.notify(this.trackId);
+      this.hasLocalLyrics = false;
+      this.localContent = '';
+      this.localLines = [];
+      this.localLineCount = 0;
+      promptAction.showToast({ message: '已标记为无歌词' });
+      router.back();
+    } catch (_error) {
+      promptAction.showToast({ message: '操作失败' });
     }
   }
 
@@ -133,7 +247,12 @@ struct LyricSearchPage {
       this.curPage = result.curPage;
       if (this.results.length === 0) {
         this.message = result.message.length > 0 ? result.message : '没有找到匹配的歌词';
+      } else {
+        this.message = '';
       }
+      // 把当前列表（含已加载更多）写入缓存，下次打开直接显示。
+      void LyricSearchCacheRepository.save(this.artist, this.title, this.results,
+        this.pageCount, this.curPage);
     } catch (error) {
       if (token !== this.searchToken) {
         return;
@@ -169,6 +288,7 @@ struct LyricSearchPage {
     if (this.previewLoading || this.applying) {
       return;
     }
+    this.previewIsLocal = false;
     this.previewInfo = info;
     this.previewTitleText = info.title.length > 0 ? info.title : '未知标题';
     this.previewArtistText = info.artist.length > 0 ? info.artist : '未知艺术家';
@@ -197,6 +317,26 @@ struct LyricSearchPage {
     this.previewLoading = false;
   }
 
+  private openLocalPreview(): void {
+    if (this.previewLoading || this.applying || !this.hasLocalLyrics) {
+      return;
+    }
+    this.previewIsLocal = true;
+    this.previewInfo = null;
+    this.previewTitleText = this.trackTitle.length > 0 ? this.trackTitle : '当前歌词';
+    this.previewArtistText = this.trackArtist.length > 0 ? this.trackArtist : '本地';
+    this.previewFormat = this.localFormatLabel;
+    this.previewDownloads = 0;
+    this.previewStars = 0;
+    this.previewError = '';
+    this.previewLoading = false;
+    this.previewContent = this.localContent;
+    this.previewLines = this.localLines.slice(0);
+    this.previewSynced = this.localSynced;
+    this.previewVisible = true;
+    this.previewToken++;
+  }
+
   private closePreview(): void {
     if (this.applying) {
       return;
@@ -208,6 +348,7 @@ struct LyricSearchPage {
     this.previewLines = [];
     this.previewContent = '';
     this.previewInfo = null;
+    this.previewIsLocal = false;
   }
 
   private retryPreview(): void {
@@ -242,7 +383,7 @@ struct LyricSearchPage {
   }
 
   private emptyTitle(): string {
-    if (!this.hasSearched) {
+    if (!this.hasSearched && !this.hasLocalLyrics) {
       return '输入歌手或歌名开始搜索';
     }
     if (this.lrcOnly && this.results.length > 0) {
@@ -252,7 +393,7 @@ struct LyricSearchPage {
   }
 
   private emptySubtitle(): string {
-    if (!this.hasSearched) {
+    if (!this.hasSearched && !this.hasLocalLyrics) {
       return '会优先使用当前歌曲的歌手和歌名';
     }
     if (this.lrcOnly && this.results.length > 0) {
@@ -261,15 +402,23 @@ struct LyricSearchPage {
     return '换个歌手或歌名再试试';
   }
 
+  private hasAnyResultRow(): boolean {
+    return this.hasLocalLyrics || this.visibleResults().length > 0;
+  }
+
   @Builder
   chip(text: string, kind: string) {
     Text(text)
       .fontSize(10)
       .fontWeight(FontWeight.Medium)
-      .fontColor(kind === 'recommend' ? '#0A0B10' : (kind === 'format' ? '#B3D0FF' : '#B3FFFFFF'))
+      .fontColor(kind === 'recommend' ? '#0A0B10' :
+        (kind === 'local' ? '#0A0B10' :
+          (kind === 'format' ? '#B3D0FF' : '#B3FFFFFF')))
       .padding({ left: 8, right: 8, top: 3, bottom: 3 })
       .borderRadius(9)
-      .backgroundColor(kind === 'recommend' ? '#FFD86B' : (kind === 'format' ? '#1A7C93FF' : '#1FFFFFFF'))
+      .backgroundColor(kind === 'recommend' ? '#FFD86B' :
+        (kind === 'local' ? '#8FE3C0' :
+          (kind === 'format' ? '#1A7C93FF' : '#1FFFFFFF')))
   }
 
   @Builder
@@ -301,7 +450,7 @@ struct LyricSearchPage {
           .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor(TEXT)
-        Text(this.results.length > 0 ? `当前 ${this.visibleResults().length} 条结果` : '为当前歌曲匹配在线歌词')
+        Text(this.hasAnyResultRow() ? `当前 ${this.visibleResults().length + (this.hasLocalLyrics ? 1 : 0)} 条结果` : '为当前歌曲匹配在线歌词')
           .fontSize(11)
           .fontColor(SECONDARY)
       }
@@ -400,11 +549,20 @@ struct LyricSearchPage {
       }
       .width('100%')
 
-      Row() {
+      Row({ space: 8 }) {
         Text(this.trackTitle.length > 0 ? '已自动带入当前歌曲信息，可修改' : '输入歌手或歌名后搜索')
           .fontSize(10)
           .fontColor(MUTED)
           .layoutWeight(1)
+        Button('无歌词')
+          .type(ButtonType.Capsule)
+          .height(36)
+          .fontSize(13)
+          .fontColor(TEXT)
+          .backgroundColor('#1AFFFFFF')
+          .padding({ left: 16, right: 16 })
+          .enabled(this.trackId.length > 0)
+          .onClick(() => this.markNoLyrics())
         Button(this.searching ? '搜索中…' : '搜索')
           .type(ButtonType.Capsule)
           .height(36)
@@ -426,7 +584,7 @@ struct LyricSearchPage {
   @Builder
   resultsHeader() {
     Row() {
-      Text(this.searching ? '正在搜索…' : (this.results.length > 0 ? `共 ${this.visibleResults().length} 条` : ''))
+      Text(this.searching ? '正在搜索…' : this.resultCountText())
         .fontSize(12)
         .fontColor(SECONDARY)
       Blank()
@@ -447,6 +605,66 @@ struct LyricSearchPage {
   }
 
   @Builder
+  localResultCard() {
+    Column({ space: 10 }) {
+      Row({ space: 10 }) {
+        Column({ space: 5 }) {
+          Row({ space: 6 }) {
+            Text(this.trackTitle.length > 0 ? this.trackTitle : '当前歌词')
+              .fontSize(16)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(TEXT)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            this.chip('当前', 'local')
+            this.chip(this.localFormatLabel, 'format')
+          }
+          .width('100%')
+
+          Text(this.trackArtist.length > 0 ? this.trackArtist : '本地歌词')
+            .fontSize(12)
+            .fontColor(SECONDARY)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+        Image($r('app.media.ic_lyrics'))
+          .width(20)
+          .height(20)
+          .fillColor('#8FE3C0')
+          .draggable(false)
+      }
+      .width('100%')
+
+      Row({ space: 8 }) {
+        Text(this.localSourceLabel)
+          .fontSize(11)
+          .fontColor('#8FE3C0')
+        Text('·')
+          .fontSize(11)
+          .fontColor(MUTED)
+        Text(this.localSynced ? '可同步滚动' : '纯文本')
+          .fontSize(11)
+          .fontColor(MUTED)
+        Blank()
+        Text(`${this.localLineCount} 行`)
+          .fontSize(11)
+          .fontColor(MUTED)
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding(14)
+    .borderRadius(16)
+    .backgroundColor('#12261F')
+    .border({ width: 1, color: '#338FE3C0' })
+    .onClick(() => this.openLocalPreview())
+  }
+
+  @Builder
   resultCard(info: MlLyricsInfo, index: number) {
     Column({ space: 10 }) {
       Row({ space: 10 }) {
@@ -463,6 +681,7 @@ struct LyricSearchPage {
               this.chip('推荐', 'recommend')
             }
             this.chip(LyricSearchService.formatLabel(info), 'format')
+            this.chip('在线', 'plain')
           }
           .width('100%')
 
@@ -475,9 +694,9 @@ struct LyricSearchPage {
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
-        Image($r('app.media.ic_chevron_right'))
-          .width(20)
-          .height(20)
+        Image($r('app.media.ic_file_download'))
+          .width(18)
+          .height(18)
           .fillColor(MUTED)
           .draggable(false)
       }
@@ -489,12 +708,7 @@ struct LyricSearchPage {
           .fontSize(11)
           .fontColor(MUTED)
         Blank()
-        Image($r('app.media.ic_file_download'))
-          .width(12)
-          .height(12)
-          .fillColor(MUTED)
-          .draggable(false)
-        Text(`${info.downloads}`)
+        Text(`${info.downloads} 次下载`)
           .fontSize(11)
           .fontColor(MUTED)
       }
@@ -631,13 +845,22 @@ struct LyricSearchPage {
         .width('100%')
 
         Row({ space: 8 }) {
+          if (this.previewIsLocal) {
+            this.chip('当前', 'local')
+          }
           this.chip(this.previewFormat, 'format')
           this.chip(this.previewSynced ? '可同步滚动' : '纯文本', 'plain')
           Blank()
-          this.ratingStarsForPreview()
-          Text(`${this.previewDownloads} 次下载`)
-            .fontSize(11)
-            .fontColor(MUTED)
+          if (!this.previewIsLocal) {
+            this.ratingStarsForPreview()
+            Text(`${this.previewDownloads} 次下载`)
+              .fontSize(11)
+              .fontColor(MUTED)
+          } else {
+            Text(this.localSourceLabel)
+              .fontSize(11)
+              .fontColor('#8FE3C0')
+          }
         }
         .width('100%')
 
@@ -708,27 +931,38 @@ struct LyricSearchPage {
           .layoutWeight(1)
           .scrollBar(BarState.Off)
 
-          Row({ space: 10 }) {
-            Button('取消')
-              .layoutWeight(1)
+          if (this.previewIsLocal) {
+            Button('关闭')
+              .width('100%')
               .height(42)
               .fontSize(14)
               .fontColor(TEXT)
               .backgroundColor('#1AFFFFFF')
               .borderRadius(21)
-              .enabled(!this.applying)
               .onClick(() => this.closePreview())
-            Button(this.applying ? '正在应用…' : '使用此歌词')
-              .layoutWeight(1)
-              .height(42)
-              .fontSize(14)
-              .fontColor('#0A0B10')
-              .backgroundColor(ACCENT)
-              .borderRadius(21)
-              .enabled(!this.applying && this.previewContent.length > 0)
-              .onClick(() => this.applyPreview())
+          } else {
+            Row({ space: 10 }) {
+              Button('取消')
+                .layoutWeight(1)
+                .height(42)
+                .fontSize(14)
+                .fontColor(TEXT)
+                .backgroundColor('#1AFFFFFF')
+                .borderRadius(21)
+                .enabled(!this.applying)
+                .onClick(() => this.closePreview())
+              Button(this.applying ? '正在应用…' : '使用此歌词')
+                .layoutWeight(1)
+                .height(42)
+                .fontSize(14)
+                .fontColor('#0A0B10')
+                .backgroundColor(ACCENT)
+                .borderRadius(21)
+                .enabled(!this.applying && this.previewContent.length > 0)
+                .onClick(() => this.applyPreview())
+            }
+            .width('100%')
           }
-          .width('100%')
         }
       }
       .width('100%')
@@ -771,12 +1005,17 @@ struct LyricSearchPage {
 
         this.resultsHeader()
 
-        if (this.searching && this.results.length === 0) {
+        if (this.searching && this.results.length === 0 && !this.hasLocalLyrics) {
           this.loadingView()
-        } else if (this.visibleResults().length === 0) {
+        } else if (!this.hasAnyResultRow()) {
           this.emptyView()
         } else {
           List({ space: 10 }) {
+            if (this.hasLocalLyrics) {
+              ListItem() {
+                this.localResultCard()
+              }
+            }
             ForEach(this.visibleResults(), (info: MlLyricsInfo, index: number) => {
               ListItem() {
                 this.resultCard(info, index)

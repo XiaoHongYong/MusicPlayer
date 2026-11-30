@@ -1,13 +1,14 @@
-import { promptAction, router } from '@kit.ArkUI';
+import { router } from '@kit.ArkUI';
 import { NavigationState } from '../common/NavigationState';
 import { LyricDocument, LyricLine } from '../model/Lyric';
 import { Track } from '../model/Track';
+import { LyricEvents } from '../service/LyricEvents';
 import { LyricService } from '../service/LyricService';
 import { PlayerService } from '../service/PlayerService';
 import { AppIcon } from './Icons';
 
 /**
- * 沉浸式歌词面板：逐行淡化、当前行高亮、悬浮工具栏、偏移滑杆和自动跟随控制。
+ * 沉浸式歌词面板：逐行淡化、切行渐变过渡、当前行高亮、悬浮工具栏、偏移滑杆；长按歌词行跳转进度。
  */
 @Component
 export struct LyricsPanel {
@@ -21,6 +22,7 @@ export struct LyricsPanel {
   @State private lines: LyricLine[] = [];
   @State private synced: boolean = false;
   @State private hasLyrics: boolean = false;
+  @State private markedNone: boolean = false;
   @State private currentIndex: number = -1;
   @State private offsetMs: number = 0;
   @State private autoFollow: boolean = true;
@@ -32,12 +34,19 @@ export struct LyricsPanel {
   private scroller: Scroller = new Scroller();
   private resumeTimer: number = -1;
   private toolbarTimer: number = -1;
+  private lyricListener: (changedTrackId: string) => void = (changedTrackId: string) => {
+    if (changedTrackId.length === 0 || changedTrackId === this.trackId) {
+      this.loadLyrics();
+    }
+  };
 
   aboutToAppear(): void {
+    LyricEvents.subscribe(this.lyricListener);
     this.loadLyrics();
   }
 
   aboutToDisappear(): void {
+    LyricEvents.unsubscribe(this.lyricListener);
     if (this.resumeTimer >= 0) {
       clearTimeout(this.resumeTimer);
       this.resumeTimer = -1;
@@ -68,15 +77,32 @@ export struct LyricsPanel {
     if (index === this.currentIndex) {
       return;
     }
-    this.currentIndex = index;
+    this.setCurrentIndex(index, true);
     if (this.autoFollow) {
       this.scrollTo(index, true);
+    }
+  }
+
+  /**
+   * 切换当前行；带动画时字号/颜色/透明度渐变过渡。
+   */
+  private setCurrentIndex(index: number, animated: boolean): void {
+    if (index === this.currentIndex) {
+      return;
+    }
+    if (animated && this.synced) {
+      animateTo({ duration: 320, curve: Curve.EaseInOut }, () => {
+        this.currentIndex = index;
+      });
+    } else {
+      this.currentIndex = index;
     }
   }
 
   private async loadLyrics(): Promise<void> {
     if (this.trackId.length === 0) {
       this.hasLyrics = false;
+      this.markedNone = false;
       this.lines = [];
       this.currentIndex = -1;
       return;
@@ -86,6 +112,7 @@ export struct LyricsPanel {
     this.lines = [];
     this.currentIndex = -1;
     try {
+      this.markedNone = await LyricService.isMarkedNone(this.trackId);
       const document: LyricDocument = await LyricService.load(this.trackId);
       this.document = document;
       this.lines = document.lines;
@@ -184,7 +211,7 @@ export struct LyricsPanel {
       return;
     }
     this.resumeFollow();
-    this.currentIndex = index;
+    this.setCurrentIndex(index, true);
     this.scrollTo(index, true);
     this.onSeek(line.timeMs + this.offsetMs);
   }
@@ -194,20 +221,11 @@ export struct LyricsPanel {
   }
 
   private lineColor(index: number): string {
+    // 透明度交给 opacity 做渐变动画，颜色只区分当前行与邻近行。
     if (!this.synced || this.currentIndex < 0) {
-      return '#B3FFFFFF';
-    }
-    const distance: number = Math.abs(index - this.currentIndex);
-    if (distance === 0) {
       return '#FFFFFFFF';
     }
-    if (distance === 1) {
-      return '#A6FFFFFF';
-    }
-    if (distance === 2) {
-      return '#73FFFFFF';
-    }
-    return '#40FFFFFF';
+    return this.isCurrent(index) ? '#FFFFFFFF' : '#E6FFFFFF';
   }
 
   private lineSize(index: number): number {
@@ -226,16 +244,9 @@ export struct LyricsPanel {
 
   private translationColor(index: number): string {
     if (!this.synced || this.currentIndex < 0) {
-      return '#80FFFFFF';
+      return '#CCFFFFFF';
     }
-    const distance: number = Math.abs(index - this.currentIndex);
-    if (distance === 0) {
-      return '#B3FFFFFF';
-    }
-    if (distance === 1) {
-      return '#73FFFFFF';
-    }
-    return '#40FFFFFF';
+    return this.isCurrent(index) ? '#FFFFFFFF' : '#CCFFFFFF';
   }
 
   private translationSize(index: number): number {
@@ -255,7 +266,7 @@ export struct LyricsPanel {
     this.offsetMs = Math.min(5000, Math.max(-5000, rounded));
     this.document.offsetMs = this.offsetMs;
     const index: number = LyricService.currentIndex(this.document, this.playPosition);
-    this.currentIndex = index;
+    this.setCurrentIndex(index, persist);
     if (persist) {
       this.autoFollow = true;
       this.scrollTo(index, true);
@@ -263,15 +274,22 @@ export struct LyricsPanel {
     }
   }
 
-  private async importLyric(): Promise<void> {
-    const imported: boolean = await LyricService.importLrc(this.trackId);
-    if (imported) {
-      await this.loadLyrics();
-      this.onLyricsChanged();
-      promptAction.showToast({ message: '歌词已导入' });
-    } else {
-      promptAction.showToast({ message: '未导入歌词' });
+  /** 按与当前行距离计算透明度，配合切行动画形成淡入淡出。 */
+  private lineOpacity(index: number): number {
+    if (!this.synced || this.currentIndex < 0) {
+      return 0.72;
     }
+    const distance: number = Math.abs(index - this.currentIndex);
+    if (distance === 0) {
+      return 1;
+    }
+    if (distance === 1) {
+      return 0.68;
+    }
+    if (distance === 2) {
+      return 0.42;
+    }
+    return 0.28;
   }
 
   private openSearch(): void {
@@ -317,28 +335,6 @@ export struct LyricsPanel {
     .transition(TransitionEffect.OPACITY.animation({ duration: 150 }))
     .onTouch((event: TouchEvent) => {
       this.showToolbar();
-    })
-  }
-
-  @Builder
-  followChip() {
-    Row({ space: 6 }) {
-      Image($r('app.media.ic_my_location'))
-        .width(14)
-        .height(14)
-        .fillColor('#101116')
-        .draggable(false)
-      Text('回到当前')
-        .fontSize(12)
-        .fontWeight(FontWeight.Medium)
-        .fontColor('#101116')
-    }
-    .padding({ left: 11, right: 13, top: 7, bottom: 7 })
-    .borderRadius(18)
-    .backgroundColor(this.accentColor)
-    .onClick(() => {
-      this.showToolbar();
-      this.resumeFollow();
     })
   }
 
@@ -450,32 +446,22 @@ export struct LyricsPanel {
           .draggable(false)
       }
       Column({ space: 6 }) {
-        Text('这首歌还没有歌词')
+        Text(this.markedNone ? '已标记为无歌词' : '这首歌还没有歌词')
           .fontSize(17)
           .fontWeight(FontWeight.Medium)
           .fontColor('#FFFFFFFF')
-        Text('可以联网搜索，或导入本地 LRC 文件')
+        Text(this.markedNone ? '可重新搜索，或保持无歌词' : '切歌后会自动搜索匹配歌词，也可手动搜索')
           .fontSize(12)
           .fontColor('#80FFFFFF')
       }
-      Row({ space: 10 }) {
-        Button('在线搜索')
-          .height(38)
-          .fontSize(13)
-          .fontColor('#101116')
-          .backgroundColor('#FFFFFFFF')
-          .borderRadius(19)
-          .padding({ left: 20, right: 20 })
-          .onClick(() => this.openSearch())
-        Button('导入 LRC')
-          .height(38)
-          .fontSize(13)
-          .fontColor('#FFFFFFFF')
-          .backgroundColor('#1FFFFFFF')
-          .borderRadius(19)
-          .padding({ left: 20, right: 20 })
-          .onClick(() => this.importLyric())
-      }
+      Button('在线搜索')
+        .height(38)
+        .fontSize(13)
+        .fontColor('#101116')
+        .backgroundColor('#FFFFFFFF')
+        .borderRadius(19)
+        .padding({ left: 20, right: 20 })
+        .onClick(() => this.openSearch())
     }
     .width('100%')
     .height('100%')
@@ -492,18 +478,22 @@ export struct LyricsPanel {
               .fontSize(this.lineSize(index))
               .fontWeight(this.isCurrent(index) ? FontWeight.Bold : FontWeight.Normal)
               .fontColor(this.lineColor(index))
+              .opacity(this.lineOpacity(index))
               .width('100%')
               .textAlign(TextAlign.Center)
               .maxLines(3)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .animation({ duration: 320, curve: Curve.EaseInOut })
             if (line.translation.length > 0) {
               Text(line.translation)
                 .fontSize(this.translationSize(index))
                 .fontColor(this.translationColor(index))
+                .opacity(this.lineOpacity(index))
                 .width('100%')
                 .textAlign(TextAlign.Center)
                 .maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .animation({ duration: 320, curve: Curve.EaseInOut })
             }
           }
           .width('100%')
@@ -513,7 +503,11 @@ export struct LyricsPanel {
             top: this.isCurrent(index) ? 14 : 9,
             bottom: this.isCurrent(index) ? 14 : 9
           })
-          .onClick(() => this.seekToLine(line, index))
+          .animation({ duration: 320, curve: Curve.EaseInOut })
+          .gesture(
+            LongPressGesture({ repeat: false })
+              .onAction(() => this.seekToLine(line, index))
+          )
         }
       }, (line: LyricLine, index: number) => `${index}_${line.timeMs}`)
     }
@@ -550,9 +544,6 @@ export struct LyricsPanel {
         }
 
         Column({ space: 8 }) {
-          if (!this.autoFollow && this.synced) {
-            this.followChip()
-          }
           if (this.toolbarVisible) {
             this.lyricToolbar()
           }

@@ -928,7 +928,8 @@ struct Index {
       snapshot: this.player,
       contentShift: this.miniPlayerShift,
       onOpen: () => {
-        router.pushUrl({ url: 'pages/NowPlaying' });
+        // 启动页是正在播放，媒体库在其上；返回即可。
+        router.back();
       }
     })
   }

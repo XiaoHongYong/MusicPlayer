@@ -10,7 +10,7 @@ export class Track {
   duration: number = 0;
   filePath: string = '';
   sourceUri: string = '';
-  /** 局域网同步音频键（musicHash 或 path:…），空表示本地导入。 */
+  /** 局域网同步音频键（media:{id} / path:… / musicHash），空表示本地导入。 */
   syncFileId: string = '';
   fileSize: number = 0;
   coverPath: string = '';

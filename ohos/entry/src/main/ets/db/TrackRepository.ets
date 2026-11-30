@@ -207,7 +207,12 @@ export class TrackRepository {
         'play_count': track.playCount > existing.playCount ? track.playCount : existing.playCount,
         'added_at': track.addedAt > 0 ? track.addedAt : existing.addedAt,
         'track_no': track.trackNo,
-        'missing': track.missing ? 1 : (existing.filePath.length > 0 ? 0 : existing.missing ? 1 : 0)
+        // 服务端标记删除 → missing；否则若仍待下载（有 sync_file_id、无本地文件）则清 missing，
+        // 避免「点播时空路径被标 missing」后永远进不了下载队列。
+        'missing': track.missing ? 1 :
+          (existing.filePath.length > 0 || track.syncFileId.length > 0 || existing.syncFileId.length > 0
+            ? 0
+            : (existing.missing ? 1 : 0))
       };
       // 已有本地文件时不覆盖路径
       if (existing.filePath.length === 0 && track.filePath.length > 0) {
@@ -221,13 +226,30 @@ export class TrackRepository {
     await TrackRepository.insert(track);
   }
 
-  /** 待下载音频：有 sync_file_id 且尚无本地 file_path。 */
+  /** 待下载音频：有 sync_file_id 且尚无本地 file_path（含曾被误标 missing 的项）。 */
   static async listPendingFileDownloads(limit: number): Promise<Track[]> {
     const cap: number = limit > 0 ? limit : 50;
     return TrackRepository.queryTracks(
-      `SELECT ${TRACK_COLUMNS} FROM tracks WHERE missing = 0 AND sync_file_id != '' AND ` +
+      `SELECT ${TRACK_COLUMNS} FROM tracks WHERE sync_file_id != '' AND ` +
         `(file_path IS NULL OR file_path = '') ORDER BY added_at DESC LIMIT ?`,
       [cap]);
+  }
+
+  static async countPendingFileDownloads(): Promise<number> {
+    const store: relationalStore.RdbStore = MusicDatabase.storeOrThrow();
+    const rs: relationalStore.ResultSet = await store.querySql(
+      `SELECT COUNT(*) AS cnt FROM tracks WHERE sync_file_id != '' AND ` +
+        `(file_path IS NULL OR file_path = '')`,
+      []);
+    let count: number = 0;
+    try {
+      if (rs.goToNextRow()) {
+        count = readNumber(rs, rs.getColumnIndex('cnt'));
+      }
+    } finally {
+      rs.close();
+    }
+    return count;
   }
 
   static async setFilePath(id: string, filePath: string, fileSize: number = 0): Promise<void> {

@@ -70,6 +70,15 @@ CREATE TABLE IF NOT EXISTS lyrics (
   updated_at INTEGER NOT NULL DEFAULT 0
 )`;
 
+const CREATE_LYRIC_SEARCH_CACHE = `
+CREATE TABLE IF NOT EXISTS lyric_search_cache (
+  cache_key TEXT PRIMARY KEY,
+  artist TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  result_json TEXT NOT NULL DEFAULT '[]',
+  searched_at INTEGER NOT NULL DEFAULT 0
+)`;
+
 const CREATE_APP_STATE = `
 CREATE TABLE IF NOT EXISTS app_state (
   key TEXT PRIMARY KEY,
@@ -104,6 +113,7 @@ export class MusicDatabase {
     await store.executeSql(CREATE_PLAYLIST_TRACKS);
     await store.executeSql(CREATE_HISTORY);
     await store.executeSql(CREATE_LYRICS);
+    await store.executeSql(CREATE_LYRIC_SEARCH_CACHE);
     await store.executeSql(CREATE_APP_STATE);
     MusicDatabase.store = store;
     await MusicDatabase.migrateSyncFileId(store);

@@ -33,7 +33,7 @@ struct NowPlaying {
   @State coverScale: number = 1.0;
   @State coverSize: number = 270;
   @State glow: number = 0.45;
-  @State showLyrics: boolean = false;
+  @State showLyrics: boolean = true;
   @State dragging: boolean = false;
   @State dragValue: number = 0;
   @State lyricsReloadToken: number = 0;
@@ -469,6 +469,7 @@ struct NowPlaying {
           this.coverView()
           this.lyricView()
         }
+        .index(this.showLyrics ? 1 : 0)
         .width('100%')
         .layoutWeight(1)
         .indicator(false)

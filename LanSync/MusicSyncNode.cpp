@@ -119,10 +119,8 @@ void writeTrackEntity(RapidjsonWriter &w, const MediaPtr &m) {
     w.Int(m->countPlayed);
     w.Key("deleted");
     w.Bool(m->isFileDeleted);
-    std::string fileId = m->musicHash;
-    if (fileId.empty()) {
-        fileId = std::string("path:") + m->url;
-    }
+    // 优先用短且稳定的 media:{id}，避免 path: 超长/编码问题导致 file_stat 对不上。
+    std::string fileId = std::string("media:") + std::to_string(m->ID);
     writeEscaped(w, "file_id", fileId);
     w.EndObject();
 
@@ -387,9 +385,33 @@ MediaPtr resolveMediaByFileId(CMediaLibrary *lib, const char *file_id) {
     if (!lib || !file_id || !file_id[0]) {
         return nullptr;
     }
-    if (std::strncmp(file_id, "path:", 5) == 0) {
-        return lib->getMediaByUrl(file_id + 5);
+    // media:{numericId} — 当前导出格式
+    if (std::strncmp(file_id, "media:", 6) == 0) {
+        try {
+            int id = std::stoi(file_id + 6);
+            return lib->getMediaByID(id);
+        } catch (...) {
+            return nullptr;
+        }
     }
+    // 兼容旧客户端：path:/abs/path
+    if (std::strncmp(file_id, "path:", 5) == 0) {
+        MediaPtr byUrl = lib->getMediaByUrl(file_id + 5);
+        if (byUrl) {
+            return byUrl;
+        }
+        // 路径可能经 sanitize 后与库内不完全一致，退化为扫表
+        PlaylistPtr all = lib->getAll();
+        VecMediaPtrs medias = all ? all->getAll() : VecMediaPtrs{};
+        const char *want = file_id + 5;
+        for (const auto &m : medias) {
+            if (m && !m->url.empty() && m->url == want) {
+                return m;
+            }
+        }
+        return nullptr;
+    }
+    // 兼容旧 musicHash
     PlaylistPtr all = lib->getAll();
     VecMediaPtrs medias = all ? all->getAll() : VecMediaPtrs{};
     for (const auto &m : medias) {
@@ -424,14 +446,17 @@ int cbFileStat(void *userdata, const char *file_id, char **out_json) {
         ERR_LOG1("LanSync file_stat missing path=%s", media->url.c_str());
         return -1;
     }
+    ERR_LOG2("LanSync file_stat begin id=%s size=%llu", file_id ? file_id : "",
+             (unsigned long long)size);
     std::string sha = sha256FileHex(media->url);
     if (sha.empty()) {
         ERR_LOG1("LanSync file_stat sha failed path=%s", media->url.c_str());
         return -1;
     }
+    ERR_LOG1("LanSync file_stat sha ok id=%s", file_id ? file_id : "");
     std::string id = file_id ? file_id : "";
     if (id.empty()) {
-        id = media->musicHash.empty() ? (std::string("path:") + media->url) : media->musicHash;
+        id = std::string("media:") + std::to_string(media->ID);
     }
     uint32_t total = totalChunksForSize(size);
     rapidjson::StringBuffer buf;
