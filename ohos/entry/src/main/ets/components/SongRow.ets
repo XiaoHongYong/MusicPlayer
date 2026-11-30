@@ -6,12 +6,18 @@ import { CoverImage } from './CoverImage';
 export struct SongRow {
   @Prop track: Track = new Track();
   showRemove: boolean = false;
+  showReorder: boolean = false;
+  canMoveUp: boolean = false;
+  canMoveDown: boolean = false;
   onTap: (track: Track) => void = (track: Track) => {};
   onPlayNext: (track: Track) => void = (track: Track) => {};
+  onInsertAndPlay: (track: Track) => void = (track: Track) => {};
   onAddToQueue: (track: Track) => void = (track: Track) => {};
   onToggleFavorite: (track: Track) => void = (track: Track) => {};
   onAddToPlaylist: (track: Track) => void = (track: Track) => {};
   onRemove: (track: Track) => void = (track: Track) => {};
+  onMoveUp: (track: Track) => void = (track: Track) => {};
+  onMoveDown: (track: Track) => void = (track: Track) => {};
 
   private subtitle(): string {
     const artist: string = trackArtist(this.track);
@@ -26,12 +32,22 @@ export struct SongRow {
     Menu() {
       MenuItem({ content: '下一首播放' })
         .onClick(() => this.onPlayNext(this.track))
+      MenuItem({ content: '立即插播' })
+        .onClick(() => this.onInsertAndPlay(this.track))
       MenuItem({ content: '添加到播放队列' })
         .onClick(() => this.onAddToQueue(this.track))
       MenuItem({ content: this.track.favorite ? '取消收藏' : '收藏' })
         .onClick(() => this.onToggleFavorite(this.track))
       MenuItem({ content: '添加到歌单' })
         .onClick(() => this.onAddToPlaylist(this.track))
+      if (this.showReorder && this.canMoveUp) {
+        MenuItem({ content: '上移' })
+          .onClick(() => this.onMoveUp(this.track))
+      }
+      if (this.showReorder && this.canMoveDown) {
+        MenuItem({ content: '下移' })
+          .onClick(() => this.onMoveDown(this.track))
+      }
       if (this.showRemove) {
         MenuItem({ content: '从歌单移除' })
           .onClick(() => this.onRemove(this.track))

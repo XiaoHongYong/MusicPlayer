@@ -7,6 +7,7 @@ import { LibraryEvents } from '../service/LibraryEvents';
 import { browseLanSyncServers } from './OhosMdnsBrowse';
 import { SyncApplyService } from './SyncApplyService';
 import { SyncFileService } from './SyncFileService';
+import { SyncOutboxService } from './SyncOutboxService';
 import lansync from 'liblansync.so';
 
 const TAG = 'SyncService';
@@ -683,6 +684,11 @@ class SyncServerFacade {
       }
 
       this.setProgress('connecting', '正在建立会话…', 'connecting');
+      // MemoryOutbox 进程内；每次同步前从 SQLite 再刷一次。
+      const flushedIds = await SyncOutboxService.flushToNative();
+      if (flushedIds.length > 0) {
+        this.setProgress('syncing', `正在上传本地变更 ${flushedIds.length}…`, 'syncing');
+      }
       let timedOut = false;
       const summary = await Promise.race([
         lansync.syncOnce(),
@@ -708,9 +714,16 @@ class SyncServerFacade {
       if (err && summary === '{}') {
         return await this.handleSyncFailure(err);
       }
-      this.setProgress('syncing', '正在同步媒体库…', 'syncing');
+      // syncOnce 成功后清已刷出的 outbox；被拒条目下次用户再改会重新入队。
+      if (flushedIds.length > 0) {
+        await SyncOutboxService.clearFlushed(flushedIds);
+      }
+      this.setProgress('syncing', '正在同步音乐库…', 'syncing');
       this.applySummary(summary || '{}');
-      this.setProgress('syncing', '正在下载音频…', 'syncing');
+      const detail = this.resultDetail();
+      let fileNote = '';
+      // 同步始终拉取全部待下载封面与音频；失败/未完成的下次自动同步或「立即同步」会继续。
+      this.setProgress('syncing', '正在下载封面与音频…', 'syncing');
       const files = await SyncFileService.downloadPending(
         (done, total, title) => {
           if (gen !== this.syncGeneration) {
@@ -719,8 +732,8 @@ class SyncServerFacade {
           if (total <= 0) {
             return;
           }
-          const label = title.length > 0 ? title : '音频';
-          this.setProgress('syncing', `下载音频 ${done + 1}/${total}：${label}`, 'syncing');
+          const label = title.length > 0 ? title : '文件';
+          this.setProgress('syncing', `下载文件 ${done + 1}/${total}：${label}`, 'syncing');
         },
         20,
         () => gen === this.syncGeneration
@@ -728,19 +741,25 @@ class SyncServerFacade {
       if (gen !== this.syncGeneration) {
         return false;
       }
-      const detail = this.resultDetail();
-      let fileNote = '';
-      if (files.ok + files.fail > 0 || files.pendingLeft > 0) {
+      const hadFileWork = files.ok + files.fail + files.coverOk + files.coverFail > 0 ||
+        files.pendingLeft > 0 || files.coverPendingLeft > 0;
+      if (hadFileWork) {
         fileNote = `；音频成功 ${files.ok}，失败 ${files.fail}`;
         if (files.pendingLeft > 0) {
           fileNote += `，待下载 ${files.pendingLeft}`;
         }
-        if (files.fail > 0 && files.lastError.length > 0) {
+        if (files.coverOk + files.coverFail + files.coverPendingLeft > 0) {
+          fileNote += `；封面成功 ${files.coverOk}，失败 ${files.coverFail}`;
+          if (files.coverPendingLeft > 0) {
+            fileNote += `，待下载 ${files.coverPendingLeft}`;
+          }
+        }
+        if ((files.fail > 0 || files.coverFail > 0) && files.lastError.length > 0) {
           fileNote += `（${files.lastError}）`;
           this.lastError = files.lastError;
         }
       } else {
-        fileNote = '；无需下载音频';
+        fileNote = '；音频与封面已全部就绪';
       }
       this.setProgress('done', `${detail}${fileNote}`, 'ready');
       return true;

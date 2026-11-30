@@ -466,16 +466,13 @@ function pack_windows() {
 
 # 桌面链接用的 lan-sync 静态库（随 Debug/Release 选 profile）。
 function build_lan_sync_for_desktop() {
-    local profile=release
-    if [ "${BUILD_TYPE}" = "Debug" ]; then
-        profile=debug
-    fi
+    # lan-sync 始终 cargo --release：避免 Debug 再编一份 target/debug，减小磁盘占用并复用产物
     if ! command -v cargo >/dev/null 2>&1; then
         echo "ERROR: cargo not found; LAN Sync requires Rust (https://rustup.rs)."
         exit 1
     fi
-    echo "Build LAN Sync library (${profile})..."
-    "${CUR_DIR}/tools/build_lan_sync.sh" "${profile}"
+    echo "Build LAN Sync library (release)..."
+    "${CUR_DIR}/tools/build_lan_sync.sh" release
     exit_if_err "Failed to build lan-sync (tools/build_lan_sync.sh)."
 }
 

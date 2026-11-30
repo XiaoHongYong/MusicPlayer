@@ -1,6 +1,7 @@
 import { image } from '@kit.ImageKit';
 import { effectKit } from '@kit.ArkGraphics2D';
 import { fileIo as fs } from '@kit.CoreFileKit';
+import { media } from '@kit.MediaKit';
 import { Logger } from '../common/Logger';
 import { CoverPalette } from '../model/PlayerTypes';
 
@@ -106,6 +107,51 @@ export class CoverService {
     } finally {
       if (source !== null) {
         await source.release();
+      }
+    }
+  }
+
+  /**
+   * 从已下载/导入的音频文件抽取内嵌封面并保存。
+   * 成功返回 destination，失败返回空串。
+   */
+  static async extractFromAudio(audioPath: string, destination: string): Promise<string> {
+    if (audioPath.length === 0 || destination.length === 0) {
+      return '';
+    }
+    let file: fs.File | null = null;
+    let extractor: media.AVMetadataExtractor | null = null;
+    let cover: image.PixelMap | null = null;
+    try {
+      if (!fs.accessSync(audioPath)) {
+        return '';
+      }
+      const stat = fs.statSync(audioPath);
+      file = fs.openSync(audioPath, fs.OpenMode.READ_ONLY);
+      extractor = await media.createAVMetadataExtractor();
+      extractor.fdSrc = { fd: file.fd, offset: 0, length: stat.size };
+      try {
+        cover = await extractor.fetchAlbumCover();
+      } catch (_e) {
+        cover = null;
+      }
+      if (cover === null) {
+        return '';
+      }
+      const ok = await CoverService.saveCover(cover, destination);
+      return ok ? destination : '';
+    } catch (error) {
+      Logger.warn(TAG, `extractFromAudio failed: ${JSON.stringify(error)}`);
+      return '';
+    } finally {
+      if (cover !== null) {
+        await cover.release();
+      }
+      if (extractor !== null) {
+        await extractor.release();
+      }
+      if (file !== null) {
+        fs.closeSync(file);
       }
     }
   }

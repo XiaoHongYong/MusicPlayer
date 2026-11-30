@@ -7,10 +7,12 @@ import { LibraryEvents } from '../service/LibraryEvents';
 import { SongRow } from '../components/SongRow';
 import { CoverImage } from '../components/CoverImage';
 import { AppIcon } from '../components/Icons';
+import { ACCENT_STORAGE_KEY, DEFAULT_ACCENT } from '../common/Theme';
 
 @Entry
 @Component
 struct CollectionPage {
+  @StorageProp(ACCENT_STORAGE_KEY) accentColor: string = DEFAULT_ACCENT;
   @State tracks: Track[] = [];
   @State title: string = '';
   @State subtitle: string = '';
@@ -102,7 +104,7 @@ struct CollectionPage {
           .height(30)
           .fontSize(12)
           .backgroundColor('#1A5A7BFF')
-          .fontColor($r('app.color.accent'))
+          .fontColor(this.accentColor)
           .onClick(() => this.playAll())
       }
       .width('100%')
@@ -138,6 +140,11 @@ struct CollectionPage {
               onPlayNext: (item: Track) => {
                 PlayerService.get().enqueueNext(item);
                 promptAction.showToast({ message: '已添加到下一首播放' });
+              },
+              onInsertAndPlay: (item: Track) => {
+                PlayerService.get().insertAndPlay(item).catch((error: Error) => {
+                  promptAction.showToast({ message: `插播失败：${error.message}` });
+                });
               },
               onAddToQueue: (item: Track) => {
                 PlayerService.get().appendToQueue(item);

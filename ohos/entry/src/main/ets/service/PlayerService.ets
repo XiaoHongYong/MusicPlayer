@@ -9,11 +9,13 @@ import { Track } from '../model/Track';
 import { PlayerSnapshot, PlayerStatus, RepeatMode, PlayerListener } from '../model/PlayerTypes';
 import { LyricDocument } from '../model/Lyric';
 import { TrackRepository } from '../db/TrackRepository';
+import { AppSettings } from '../common/AppSettings';
 import { AppStateRepository } from '../db/AppStateRepository';
 import { MusicDatabase } from '../db/MusicDatabase';
 import { SessionService, SessionCallbacks } from './SessionService';
 import { BackgroundService } from './BackgroundService';
 import { LyricService } from './LyricService';
+import { LrcParser } from './LrcParser';
 import { LyricAutoSearchService } from './LyricAutoSearchService';
 import { CoverService } from './CoverService';
 import { LibraryEvents } from './LibraryEvents';
@@ -65,6 +67,10 @@ export class PlayerService {
   private initialized: boolean = false;
   private completing: boolean = false;
   private resumeAfterInterrupt: boolean = false;
+  private routingManager: audio.AudioRoutingManager | null = null;
+  private deviceChangeCallback: ((action: audio.DeviceChangeAction) => void) | null = null;
+  private appInForeground: boolean = true;
+  private desktopLyricWanted: boolean = false;
   // waitForState 挂起时的期望状态；不能再额外 on/off stateChange（官方：多次 on 仅最后一次生效，off 会清空全部回调）。
   private stateWaitExpected: media.AVPlayerState | null = null;
   private stateWaitResolve: (() => void) | null = null;
@@ -77,6 +83,7 @@ export class PlayerService {
     }
     this.context = context;
     await MusicDatabase.ready(context);
+    this.bindOutputDeviceListener();
     const callbacks = new SessionCallbacks();
     callbacks.onPlay = () => {
       this.resume().catch((error: Error) => Logger.error(TAG, `session play failed: ${error.message}`));
@@ -102,7 +109,33 @@ export class PlayerService {
     };
     await this.session.init(context, callbacks);
     await this.restore();
+    this.desktopLyricWanted = await AppSettings.desktopLyricEnabled();
+    await this.refreshDesktopLyric();
     this.initialized = true;
+  }
+
+  isDesktopLyricSupported(): boolean {
+    return this.session.isDesktopLyricSupported();
+  }
+
+  async setDesktopLyricEnabled(on: boolean): Promise<void> {
+    this.desktopLyricWanted = on;
+    await AppSettings.setDesktopLyricEnabled(on);
+    await this.refreshDesktopLyric();
+  }
+
+  /** 前后台切换时：前台隐藏桌面歌词，后台（且用户开启）再显示。 */
+  async onAppForegroundChanged(foreground: boolean): Promise<void> {
+    this.appInForeground = foreground;
+    await this.refreshDesktopLyric();
+  }
+
+  private async refreshDesktopLyric(): Promise<void> {
+    // 系统桌面歌词只认带时间戳的简单 LRC；纯文本/无同步歌词即使 App 内能看也不下发。
+    const hasSyncedLyric: boolean = this.lyricDocument !== null && this.lyricDocument.synced &&
+      this.lyricDocument.lines.length > 0;
+    const visible: boolean = this.desktopLyricWanted && !this.appInForeground && hasSyncedLyric;
+    await this.session.applyDesktopLyric(this.desktopLyricWanted, visible);
   }
 
   async restore(): Promise<void> {
@@ -410,7 +443,13 @@ export class PlayerService {
       return;
     }
     track.rating = rating;
+    if (rating >= 4) {
+      track.favorite = true;
+    }
     await TrackRepository.setRating(track.id, rating);
+    if (rating >= 4) {
+      await this.session.setFavorite(true);
+    }
     this.emit();
     LibraryEvents.notify();
   }
@@ -445,18 +484,64 @@ export class PlayerService {
   }
 
   enqueueNext(track: Track): void {
-    if (this.currentIndex < 0) {
-      this.queue.push(track);
+    this.enqueueNextMany([track]);
+  }
+
+  /** 按顺序插入到当前曲之后（下一首起播放）。 */
+  enqueueNextMany(tracks: Track[]): void {
+    if (tracks.length === 0) {
+      return;
+    }
+    if (this.currentIndex < 0 || this.queue.length === 0) {
+      this.queue = tracks.slice(0);
       this.currentIndex = 0;
     } else {
-      this.queue.splice(this.currentIndex + 1, 0, track);
+      for (let i = 0; i < tracks.length; i++) {
+        this.queue.splice(this.currentIndex + 1 + i, 0, tracks[i]);
+      }
     }
     this.emit();
     this.saveState();
   }
 
+  /**
+   * 临时插播：插入当前曲之后并立即播放，不整表替换队列。
+   */
+  async insertAndPlay(track: Track): Promise<void> {
+    await this.insertAndPlayMany([track]);
+  }
+
+  /** 插入多首到当前曲之后，并从第一首开始播放。 */
+  async insertAndPlayMany(tracks: Track[]): Promise<void> {
+    if (tracks.length === 0) {
+      return;
+    }
+    if (this.currentIndex < 0 || this.queue.length === 0) {
+      this.queue = tracks.slice(0);
+      this.currentIndex = 0;
+    } else {
+      for (let i = 0; i < tracks.length; i++) {
+        this.queue.splice(this.currentIndex + 1 + i, 0, tracks[i]);
+      }
+      this.currentIndex = this.currentIndex + 1;
+    }
+    this.recorded = false;
+    this.emit();
+    this.saveState();
+    await this.loadCurrent(true, 0);
+  }
+
   appendToQueue(track: Track): void {
-    this.queue.push(track);
+    this.appendToQueueMany([track]);
+  }
+
+  appendToQueueMany(tracks: Track[]): void {
+    if (tracks.length === 0) {
+      return;
+    }
+    for (let i = 0; i < tracks.length; i++) {
+      this.queue.push(tracks[i]);
+    }
     if (this.currentIndex < 0) {
       this.currentIndex = 0;
     }
@@ -748,6 +833,48 @@ export class PlayerService {
     }
   }
 
+  /** 监听耳机/蓝牙等输出设备拔插：断开时暂停，避免外放突兀。 */
+  private bindOutputDeviceListener(): void {
+    try {
+      const manager: audio.AudioManager = audio.getAudioManager();
+      this.routingManager = manager.getRoutingManager();
+      this.deviceChangeCallback = (action: audio.DeviceChangeAction) => {
+        this.onOutputDeviceChange(action);
+      };
+      this.routingManager.on('deviceChange', audio.DeviceFlag.OUTPUT_DEVICES_FLAG, this.deviceChangeCallback);
+    } catch (error) {
+      const err = error as BusinessError;
+      Logger.warn(TAG, `bind output device listener failed: ${err.code} ${err.message}`);
+    }
+  }
+
+  private onOutputDeviceChange(action: audio.DeviceChangeAction): void {
+    if (action.type !== audio.DeviceChangeType.DISCONNECT) {
+      return;
+    }
+    if (this.status !== PlayerStatus.PLAYING) {
+      return;
+    }
+    const devices = action.deviceDescriptors;
+    let shouldPause = false;
+    for (let i = 0; i < devices.length; i++) {
+      const deviceType: audio.DeviceType = devices[i].deviceType;
+      if (deviceType === audio.DeviceType.WIRED_HEADSET ||
+        deviceType === audio.DeviceType.WIRED_HEADPHONES ||
+        deviceType === audio.DeviceType.USB_HEADSET ||
+        deviceType === audio.DeviceType.BLUETOOTH_A2DP ||
+        deviceType === audio.DeviceType.BLUETOOTH_SCO) {
+        shouldPause = true;
+        break;
+      }
+    }
+    if (!shouldPause) {
+      return;
+    }
+    this.resumeAfterInterrupt = false;
+    this.pause().catch((error: Error) => Logger.warn(TAG, `device disconnect pause failed: ${error.message}`));
+  }
+
   private async handleCompleted(): Promise<void> {
     if (this.completing) {
       return;
@@ -847,7 +974,9 @@ export class PlayerService {
       }
       const previousArtwork: image.PixelMap | null = this.artwork;
       this.artwork = art;
-      await this.session.setMetadata(track, art, document.raw);
+      // 不要直接传 raw：双语重复时间戳 / Enhanced 逐字标签会导致系统桌面歌词解析失败。
+      await this.session.setMetadata(track, art, LrcParser.toSimpleLrc(document));
+      await this.refreshDesktopLyric();
       if (previousArtwork !== null) {
         await previousArtwork.release();
       }

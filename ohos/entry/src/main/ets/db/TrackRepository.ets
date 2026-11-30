@@ -1,11 +1,13 @@
 import { relationalStore } from '@kit.ArkData';
+import { fileIo as fs } from '@kit.CoreFileKit';
 import { Format } from '../common/Format';
-import { Track, AlbumInfo, ArtistInfo, TrackSort } from '../model/Track';
+import { Track, AlbumInfo, ArtistInfo, TrackSort, PlayHistoryEntry, PlayHistoryDay } from '../model/Track';
+import { SyncOutboxService } from '../sync/SyncOutboxService';
 import { MusicDatabase } from './MusicDatabase';
 
 const TRACK_COLUMNS: string = 'id, title, artist, album, album_artist, duration, file_path, ' +
-  'source_uri, sync_file_id, file_size, cover_path, favorite, rating, play_count, last_played, ' +
-  'added_at, track_no, missing';
+  'source_uri, sync_file_id, sync_cover_file_id, file_size, cover_path, favorite, rating, ' +
+  'play_count, last_played, added_at, track_no, missing';
 
 function readText(rs: relationalStore.ResultSet, index: number): string {
   if (index < 0 || rs.isColumnNull(index)) {
@@ -37,6 +39,8 @@ export class TrackRepository {
     track.sourceUri = readText(rs, rs.getColumnIndex('source_uri'));
     const syncIdx: number = rs.getColumnIndex('sync_file_id');
     track.syncFileId = syncIdx >= 0 ? readText(rs, syncIdx) : '';
+    const syncCoverIdx: number = rs.getColumnIndex('sync_cover_file_id');
+    track.syncCoverFileId = syncCoverIdx >= 0 ? readText(rs, syncCoverIdx) : '';
     track.fileSize = readNumber(rs, rs.getColumnIndex('file_size'));
     track.coverPath = readText(rs, rs.getColumnIndex('cover_path'));
     track.favorite = readNumber(rs, rs.getColumnIndex('favorite')) === 1;
@@ -108,6 +112,20 @@ export class TrackRepository {
     return TrackRepository.queryTracks(sql, []);
   }
 
+  /** 评分筛选：rating >= minStars（1–5）。 */
+  static async byMinRating(minStars: number): Promise<Track[]> {
+    let min = minStars;
+    if (min < 1) {
+      min = 1;
+    }
+    if (min > 5) {
+      min = 5;
+    }
+    const sql: string = `SELECT ${TRACK_COLUMNS} FROM tracks WHERE missing = 0 AND rating >= ? ` +
+      'ORDER BY rating DESC, title COLLATE NOCASE ASC';
+    return TrackRepository.queryTracks(sql, [min]);
+  }
+
   static async recentlyPlayed(limit: number): Promise<Track[]> {
     const sql: string = `SELECT ${TRACK_COLUMNS} FROM tracks WHERE missing = 0 AND last_played > 0 ` +
       'ORDER BY last_played DESC LIMIT ?';
@@ -117,6 +135,102 @@ export class TrackRepository {
   static async recentlyAdded(limit: number): Promise<Track[]> {
     const sql: string = `SELECT ${TRACK_COLUMNS} FROM tracks WHERE missing = 0 ORDER BY added_at DESC LIMIT ?`;
     return TrackRepository.queryTracks(sql, [limit]);
+  }
+
+  /** 最近播放记录（含同一首歌多次），按 played_at 倒序。 */
+  static async playHistory(limit: number): Promise<PlayHistoryEntry[]> {
+    const capped: number = Math.max(1, Math.min(limit, 1000));
+    const store: relationalStore.RdbStore = MusicDatabase.storeOrThrow();
+    const querySql: string =
+      'SELECT h.id AS history_id, h.played_at AS history_played_at, ' +
+      't.id, t.title, t.artist, t.album, t.album_artist, t.duration, t.file_path, ' +
+      't.source_uri, t.sync_file_id, t.sync_cover_file_id, t.file_size, t.cover_path, ' +
+      't.favorite, t.rating, t.play_count, t.last_played, t.added_at, t.track_no, t.missing ' +
+      'FROM play_history h INNER JOIN tracks t ON t.id = h.track_id ' +
+      'WHERE t.missing = 0 ORDER BY h.played_at DESC LIMIT ?';
+    const rs: relationalStore.ResultSet = await store.querySql(querySql, [capped]);
+    const out: PlayHistoryEntry[] = [];
+    try {
+      while (rs.goToNextRow()) {
+        const entry = new PlayHistoryEntry();
+        entry.id = readNumber(rs, rs.getColumnIndex('history_id'));
+        entry.playedAt = readNumber(rs, rs.getColumnIndex('history_played_at'));
+        entry.track = TrackRepository.readTrack(rs);
+        out.push(entry);
+      }
+    } finally {
+      rs.close();
+    }
+    return out;
+  }
+
+  /** 按自然日分组的播放历史（用于历史页）。 */
+  static async playHistoryByDay(limit: number): Promise<PlayHistoryDay[]> {
+    const rows: PlayHistoryEntry[] = await TrackRepository.playHistory(limit);
+    const days: PlayHistoryDay[] = [];
+    const indexByKey: Map<string, PlayHistoryDay> = new Map<string, PlayHistoryDay>();
+    const now = new Date();
+    const todayKey: string = TrackRepository.dayKey(now);
+    const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const yesterdayKey: string = TrackRepository.dayKey(yest);
+    for (const row of rows) {
+      const d = new Date(row.playedAt);
+      const key: string = TrackRepository.dayKey(d);
+      let day: PlayHistoryDay | undefined = indexByKey.get(key);
+      if (!day) {
+        day = new PlayHistoryDay();
+        day.dateKey = key;
+        if (key === todayKey) {
+          day.label = '今天';
+        } else if (key === yesterdayKey) {
+          day.label = '昨天';
+        } else {
+          day.label = `${d.getFullYear()}-${TrackRepository.pad2(d.getMonth() + 1)}-${TrackRepository.pad2(d.getDate())}`;
+        }
+        indexByKey.set(key, day);
+        days.push(day);
+      }
+      day.entries.push(row);
+    }
+    return days;
+  }
+
+  /** 按播放次数排序；sinceMs>0 时按该时间后的历史次数优先。 */
+  static async mostPlayed(limit: number, sinceMs: number = 0): Promise<Track[]> {
+    const capped: number = Math.max(1, Math.min(limit, 100));
+    if (sinceMs > 0) {
+      const sql: string =
+        `SELECT ${TRACK_COLUMNS}, ` +
+        '(SELECT COUNT(1) FROM play_history h WHERE h.track_id = tracks.id AND h.played_at >= ?) AS recent_count ' +
+        'FROM tracks WHERE missing = 0 AND ' +
+        'EXISTS (SELECT 1 FROM play_history h WHERE h.track_id = tracks.id AND h.played_at >= ?) ' +
+        'ORDER BY recent_count DESC, play_count DESC, title COLLATE NOCASE ASC LIMIT ?';
+      return TrackRepository.queryTracks(sql, [sinceMs, sinceMs, capped]);
+    }
+    const sql: string = `SELECT ${TRACK_COLUMNS} FROM tracks WHERE missing = 0 AND play_count > 0 ` +
+      'ORDER BY play_count DESC, title COLLATE NOCASE ASC LIMIT ?';
+    return TrackRepository.queryTracks(sql, [capped]);
+  }
+
+  /** 最常播放专辑（按专辑内曲目 play_count 合计）。 */
+  static async mostPlayedAlbums(limit: number): Promise<AlbumInfo[]> {
+    const capped: number = Math.max(1, Math.min(limit, 50));
+    const store: relationalStore.RdbStore = MusicDatabase.storeOrThrow();
+    const sql: string =
+      'SELECT album, MAX(album_artist) AS album_artist, COUNT(*) AS cnt, ' +
+      "MAX(CASE WHEN cover_path <> '' THEN cover_path ELSE '' END) AS cover, SUM(duration) AS total, " +
+      'SUM(play_count) AS plays FROM tracks WHERE missing = 0 AND album <> \'\' AND play_count > 0 ' +
+      'GROUP BY album ORDER BY plays DESC, album COLLATE NOCASE ASC LIMIT ?';
+    const rs: relationalStore.ResultSet = await store.querySql(sql, [capped]);
+    return TrackRepository.readAlbums(rs);
+  }
+
+  private static dayKey(d: Date): string {
+    return `${d.getFullYear()}-${TrackRepository.pad2(d.getMonth() + 1)}-${TrackRepository.pad2(d.getDate())}`;
+  }
+
+  private static pad2(n: number): string {
+    return n < 10 ? `0${n}` : `${n}`;
   }
 
   static async search(query: string, limit: number): Promise<Track[]> {
@@ -176,6 +290,7 @@ export class TrackRepository {
       'file_path': track.filePath,
       'source_uri': track.sourceUri,
       'sync_file_id': track.syncFileId,
+      'sync_cover_file_id': track.syncCoverFileId,
       'file_size': track.fileSize,
       'cover_path': track.coverPath,
       'favorite': track.favorite ? 1 : 0,
@@ -202,6 +317,8 @@ export class TrackRepository {
         'duration': track.duration,
         'source_uri': track.sourceUri.length > 0 ? track.sourceUri : existing.sourceUri,
         'sync_file_id': track.syncFileId.length > 0 ? track.syncFileId : existing.syncFileId,
+        // 快照里有 cover_file_id 则写入；缺省为空串表示桌面无外置封面。
+        'sync_cover_file_id': track.syncCoverFileId,
         'file_size': track.fileSize > 0 ? track.fileSize : existing.fileSize,
         'rating': track.rating,
         'play_count': track.playCount > existing.playCount ? track.playCount : existing.playCount,
@@ -214,13 +331,20 @@ export class TrackRepository {
             ? 0
             : (existing.missing ? 1 : 0))
       };
-      // 已有本地文件时不覆盖路径
-      if (existing.filePath.length === 0 && track.filePath.length > 0) {
+      // 已有本地文件时不覆盖路径；服务端删除则清空路径并删沙箱文件。
+      if (track.missing) {
+        values['file_path'] = '';
+        values['cover_path'] = '';
+      } else if (existing.filePath.length === 0 && track.filePath.length > 0) {
         values['file_path'] = track.filePath;
       }
       const predicates = new relationalStore.RdbPredicates('tracks');
       predicates.equalTo('id', track.id);
       await store.update(values, predicates);
+      if (track.missing) {
+        TrackRepository.tryUnlink(existing.filePath);
+        TrackRepository.tryUnlink(existing.coverPath);
+      }
       return;
     }
     await TrackRepository.insert(track);
@@ -252,6 +376,32 @@ export class TrackRepository {
     return count;
   }
 
+  /** 待下载目录封面：有 sync_cover_file_id 且尚无本地 cover_path。 */
+  static async listPendingCoverDownloads(limit: number): Promise<Track[]> {
+    const cap: number = limit > 0 ? limit : 50;
+    return TrackRepository.queryTracks(
+      `SELECT ${TRACK_COLUMNS} FROM tracks WHERE sync_cover_file_id != '' AND ` +
+        `(cover_path IS NULL OR cover_path = '') ORDER BY added_at DESC LIMIT ?`,
+      [cap]);
+  }
+
+  static async countPendingCoverDownloads(): Promise<number> {
+    const store: relationalStore.RdbStore = MusicDatabase.storeOrThrow();
+    const rs: relationalStore.ResultSet = await store.querySql(
+      `SELECT COUNT(*) AS cnt FROM tracks WHERE sync_cover_file_id != '' AND ` +
+        `(cover_path IS NULL OR cover_path = '')`,
+      []);
+    let count: number = 0;
+    try {
+      if (rs.goToNextRow()) {
+        count = readNumber(rs, rs.getColumnIndex('cnt'));
+      }
+    } finally {
+      rs.close();
+    }
+    return count;
+  }
+
   static async setFilePath(id: string, filePath: string, fileSize: number = 0): Promise<void> {
     const store: relationalStore.RdbStore = MusicDatabase.storeOrThrow();
     const values: relationalStore.ValuesBucket = {
@@ -266,20 +416,41 @@ export class TrackRepository {
     await store.update(values, predicates);
   }
 
-  static async setFavorite(id: string, favorite: boolean): Promise<void> {
+  static async setCoverPath(id: string, coverPath: string): Promise<void> {
     const store: relationalStore.RdbStore = MusicDatabase.storeOrThrow();
-    const values: relationalStore.ValuesBucket = { 'favorite': favorite ? 1 : 0 };
+    const values: relationalStore.ValuesBucket = { 'cover_path': coverPath };
     const predicates = new relationalStore.RdbPredicates('tracks');
     predicates.equalTo('id', id);
     await store.update(values, predicates);
   }
 
-  static async setRating(id: string, rating: number): Promise<void> {
+  static async setFavorite(id: string, favorite: boolean, fromSync: boolean = false): Promise<void> {
     const store: relationalStore.RdbStore = MusicDatabase.storeOrThrow();
-    const values: relationalStore.ValuesBucket = { 'rating': rating };
+    const values: relationalStore.ValuesBucket = { 'favorite': favorite ? 1 : 0 };
     const predicates = new relationalStore.RdbPredicates('tracks');
     predicates.equalTo('id', id);
     await store.update(values, predicates);
+    if (!fromSync) {
+      await SyncOutboxService.enqueueFavorite(id, favorite);
+    }
+  }
+
+  static async setRating(id: string, rating: number, fromSync: boolean = false): Promise<void> {
+    const store: relationalStore.RdbStore = MusicDatabase.storeOrThrow();
+    const values: relationalStore.ValuesBucket = { 'rating': rating };
+    // 与桌面约定对齐：评分 ≥4 视为收藏。
+    if (rating >= 4) {
+      values['favorite'] = 1;
+    }
+    const predicates = new relationalStore.RdbPredicates('tracks');
+    predicates.equalTo('id', id);
+    await store.update(values, predicates);
+    if (!fromSync) {
+      await SyncOutboxService.enqueueRating(id, rating);
+      if (rating >= 4) {
+        await SyncOutboxService.enqueueFavorite(id, true);
+      }
+    }
   }
 
   static async recordPlay(id: string, playedAt: number): Promise<void> {
@@ -288,14 +459,64 @@ export class TrackRepository {
       'UPDATE tracks SET play_count = play_count + 1, last_played = ? WHERE id = ?', [playedAt, id]);
     await store.executeSql(
       'INSERT INTO play_history (track_id, played_at, duration_played) VALUES (?, ?, 0)', [id, playedAt]);
+    await SyncOutboxService.enqueuePlayHistory(id, playedAt);
+  }
+
+  /**
+   * LAN Sync 写入播放历史：幂等（同 track_id + played_at 不重复）；
+   * 只抬升 last_played，不累加 play_count（桌面 play_count 已在 tracks 快照里）。
+   */
+  static async upsertPlayHistoryFromSync(trackId: string, playedAtMs: number): Promise<void> {
+    if (trackId.length === 0 || playedAtMs <= 0) {
+      return;
+    }
+    const store: relationalStore.RdbStore = MusicDatabase.storeOrThrow();
+    const rs: relationalStore.ResultSet = await store.querySql(
+      'SELECT id FROM play_history WHERE track_id = ? AND played_at = ? LIMIT 1',
+      [trackId, playedAtMs]);
+    let exists = false;
+    try {
+      exists = rs.goToNextRow();
+    } finally {
+      rs.close();
+    }
+    if (!exists) {
+      await store.executeSql(
+        'INSERT INTO play_history (track_id, played_at, duration_played) VALUES (?, ?, 0)',
+        [trackId, playedAtMs]);
+    }
+    await store.executeSql(
+      'UPDATE tracks SET last_played = CASE WHEN last_played < ? THEN ? ELSE last_played END WHERE id = ?',
+      [playedAtMs, playedAtMs, trackId]);
   }
 
   static async setMissing(id: string): Promise<void> {
+    const existing = await TrackRepository.getById(id);
     const store: relationalStore.RdbStore = MusicDatabase.storeOrThrow();
-    const values: relationalStore.ValuesBucket = { 'missing': 1 };
+    const values: relationalStore.ValuesBucket = {
+      'missing': 1,
+      'file_path': '',
+      'cover_path': ''
+    };
     const predicates = new relationalStore.RdbPredicates('tracks');
     predicates.equalTo('id', id);
     await store.update(values, predicates);
+    // 电脑已删曲：清理沙箱内音频与封面，避免占空间。
+    if (existing !== null) {
+      TrackRepository.tryUnlink(existing.filePath);
+      TrackRepository.tryUnlink(existing.coverPath);
+    }
+  }
+
+  private static tryUnlink(path: string): void {
+    if (path.length === 0) {
+      return;
+    }
+    try {
+      fs.unlinkSync(path);
+    } catch (_e) {
+      // ignore
+    }
   }
 
   static async remove(id: string): Promise<void> {

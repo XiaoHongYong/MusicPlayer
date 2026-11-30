@@ -1,14 +1,22 @@
 import { router } from '@kit.ArkUI';
+import { AppSettings } from '../common/AppSettings';
 import { NavigationState } from '../common/NavigationState';
-import { LyricDocument, LyricLine } from '../model/Lyric';
+import { LyricDocument, LyricLine, LyricWord } from '../model/Lyric';
 import { Track } from '../model/Track';
 import { LyricEvents } from '../service/LyricEvents';
 import { LyricService } from '../service/LyricService';
+import { LrcParser } from '../service/LrcParser';
+import { LyricTextSegment, LyricWrap, WrappedLyricLine } from '../service/LyricWrap';
 import { PlayerService } from '../service/PlayerService';
 import { AppIcon } from './Icons';
 
+/** 歌词列表左右内边距合计（vp），与 ListItem padding 一致。 */
+const LYRIC_HORIZONTAL_PADDING: number = 40;
+/** 并排模式下原文/译文间距（vp）。 */
+const LYRIC_SIDE_GAP: number = 12;
+
 /**
- * 沉浸式歌词面板：逐行淡化、切行渐变过渡、当前行高亮、悬浮工具栏、偏移滑杆；长按歌词行跳转进度。
+ * 沉浸式歌词面板：逐行淡化、切行渐变过渡、当前行高亮、Enhanced 逐字进度、悬浮工具栏、字号/偏移滑杆。
  */
 @Component
 export struct LyricsPanel {
@@ -24,11 +32,18 @@ export struct LyricsPanel {
   @State private hasLyrics: boolean = false;
   @State private markedNone: boolean = false;
   @State private currentIndex: number = -1;
+  @State private currentWordIndex: number = -1;
   @State private offsetMs: number = 0;
   @State private autoFollow: boolean = true;
   @State private loading: boolean = false;
   @State private showOffset: boolean = false;
   @State private toolbarVisible: boolean = false;
+  @State private baseFontSize: number = 22;
+  @State private bilingualMode: string = 'stack';
+  /** uniform=全部相同；enlarge=放大当前行。 */
+  @State private focusSizeMode: string = 'enlarge';
+  @State private wrappedLines: WrappedLyricLine[] = [];
+  @State private panelWidthVp: number = 0;
 
   private document: LyricDocument = new LyricDocument();
   private scroller: Scroller = new Scroller();
@@ -42,7 +57,78 @@ export struct LyricsPanel {
 
   aboutToAppear(): void {
     LyricEvents.subscribe(this.lyricListener);
+    void this.reloadFontSize();
     this.loadLyrics();
+  }
+
+  private async reloadFontSize(): Promise<void> {
+    this.baseFontSize = await AppSettings.lyricFontSize();
+    this.bilingualMode = await AppSettings.lyricBilingualMode();
+    this.focusSizeMode = await AppSettings.lyricFocusSizeMode();
+    this.rebuildWrappedLines();
+  }
+
+  private enlargeCurrentLine(): boolean {
+    return this.focusSizeMode !== 'uniform';
+  }
+
+  /**
+   * 按当前行最大字号预切分，切行只改字号/透明度，折行点不变。
+   */
+  private rebuildWrappedLines(): void {
+    if (this.lines.length === 0) {
+      this.wrappedLines = [];
+      return;
+    }
+    const contentWidth: number = Math.max(120, this.panelWidthVp - LYRIC_HORIZONTAL_PADDING);
+    let primaryWidth: number = contentWidth;
+    let translationWidth: number = contentWidth;
+    if (this.sideBySide()) {
+      primaryWidth = contentWidth * 0.48;
+      translationWidth = Math.max(40, contentWidth - primaryWidth - LYRIC_SIDE_GAP);
+    }
+    const primaryFont: number = this.baseFontSize;
+    const translationFont: number = Math.max(12, this.baseFontSize - 7);
+    this.wrappedLines = LyricWrap.wrapDocument(
+      this.lines,
+      primaryWidth,
+      primaryFont,
+      translationWidth,
+      translationFont
+    );
+  }
+
+  private wrappedAt(index: number): WrappedLyricLine {
+    if (index >= 0 && index < this.wrappedLines.length) {
+      return this.wrappedLines[index];
+    }
+    const fallback = new WrappedLyricLine();
+    if (index >= 0 && index < this.lines.length) {
+      fallback.primary = [new LyricTextSegment(this.lines[index].text)];
+      if (this.lines[index].translation.length > 0) {
+        fallback.translation = [new LyricTextSegment(this.lines[index].translation)];
+      }
+    }
+    return fallback;
+  }
+
+  private onPanelWidthChanged(widthVp: number): void {
+    if (widthVp <= 0) {
+      return;
+    }
+    if (Math.abs(widthVp - this.panelWidthVp) < 1) {
+      return;
+    }
+    this.panelWidthVp = widthVp;
+    this.rebuildWrappedLines();
+  }
+
+  private showTranslation(): boolean {
+    return this.bilingualMode === 'stack' || this.bilingualMode === 'side';
+  }
+
+  private sideBySide(): boolean {
+    return this.bilingualMode === 'side';
   }
 
   aboutToDisappear(): void {
@@ -66,6 +152,7 @@ export struct LyricsPanel {
     this.showOffset = false;
     this.toolbarVisible = false;
     this.clearToolbarTimer();
+    void this.reloadFontSize();
     this.loadLyrics();
   }
 
@@ -74,12 +161,13 @@ export struct LyricsPanel {
       return;
     }
     const index: number = LyricService.currentIndex(this.document, this.playPosition);
-    if (index === this.currentIndex) {
-      return;
-    }
-    this.setCurrentIndex(index, true);
-    if (this.autoFollow) {
-      this.scrollTo(index, true);
+    if (index !== this.currentIndex) {
+      this.setCurrentIndex(index, true);
+      if (this.autoFollow) {
+        this.scrollTo(index, true);
+      }
+    } else {
+      this.refreshWordIndex(index);
     }
   }
 
@@ -88,15 +176,33 @@ export struct LyricsPanel {
    */
   private setCurrentIndex(index: number, animated: boolean): void {
     if (index === this.currentIndex) {
+      this.refreshWordIndex(index);
       return;
     }
     if (animated && this.synced) {
       animateTo({ duration: 320, curve: Curve.EaseInOut }, () => {
         this.currentIndex = index;
+        this.refreshWordIndex(index);
       });
     } else {
       this.currentIndex = index;
+      this.refreshWordIndex(index);
     }
+  }
+
+  private refreshWordIndex(lineIndex: number): void {
+    if (lineIndex < 0 || lineIndex >= this.lines.length) {
+      this.currentWordIndex = -1;
+      return;
+    }
+    this.currentWordIndex = LrcParser.wordIndexAt(this.lines[lineIndex], this.playPosition, this.offsetMs);
+  }
+
+  private wordColor(lineIndex: number, wordIndex: number): string {
+    if (!this.isCurrent(lineIndex)) {
+      return this.lineColor(lineIndex);
+    }
+    return wordIndex <= this.currentWordIndex ? this.accentColor : '#66FFFFFF';
   }
 
   private async loadLyrics(): Promise<void> {
@@ -104,12 +210,14 @@ export struct LyricsPanel {
       this.hasLyrics = false;
       this.markedNone = false;
       this.lines = [];
+      this.wrappedLines = [];
       this.currentIndex = -1;
       return;
     }
     this.loading = true;
     this.hasLyrics = false;
     this.lines = [];
+    this.wrappedLines = [];
     this.currentIndex = -1;
     try {
       this.markedNone = await LyricService.isMarkedNone(this.trackId);
@@ -119,6 +227,7 @@ export struct LyricsPanel {
       this.synced = document.synced;
       this.hasLyrics = document.lines.length > 0;
       this.offsetMs = document.offsetMs;
+      this.rebuildWrappedLines();
       this.currentIndex = LyricService.currentIndex(document, this.playPosition);
       this.autoFollow = true;
       this.scrollTo(this.currentIndex, false);
@@ -229,17 +338,21 @@ export struct LyricsPanel {
   }
 
   private lineSize(index: number): number {
+    const base: number = this.baseFontSize;
+    if (!this.enlargeCurrentLine()) {
+      return base;
+    }
     if (!this.synced || this.currentIndex < 0) {
-      return 16;
+      return Math.max(14, base - 6);
     }
     const distance: number = Math.abs(index - this.currentIndex);
     if (distance === 0) {
-      return 22;
+      return base;
     }
     if (distance === 1) {
-      return 17;
+      return Math.max(14, base - 5);
     }
-    return 15;
+    return Math.max(13, base - 7);
   }
 
   private translationColor(index: number): string {
@@ -250,7 +363,22 @@ export struct LyricsPanel {
   }
 
   private translationSize(index: number): number {
-    return this.isCurrent(index) ? 15 : 13;
+    const base: number = this.baseFontSize;
+    if (!this.enlargeCurrentLine()) {
+      return Math.max(12, base - 7);
+    }
+    return this.isCurrent(index) ? Math.max(12, base - 7) : Math.max(11, base - 9);
+  }
+
+  private onFontSizeChange(value: number, mode: SliderChangeMode): void {
+    const size: number = Math.max(16, Math.min(28, Math.round(value)));
+    if (size !== this.baseFontSize) {
+      this.baseFontSize = size;
+      this.rebuildWrappedLines();
+    }
+    if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+      void AppSettings.setLyricFontSize(size);
+    }
   }
 
   private onOffsetChange(value: number, mode: SliderChangeMode): void {
@@ -323,7 +451,7 @@ export struct LyricsPanel {
         source: $r('app.media.ic_tune'),
         iconSize: 22,
         color: this.showOffset ? this.accentColor : '#E6FFFFFF',
-        label: '调整歌词偏移',
+        label: '调整歌词字号与偏移',
         hitSize: 42,
         onTap: () => this.toggleOffset()
       })
@@ -340,56 +468,88 @@ export struct LyricsPanel {
 
   @Builder
   offsetPanel() {
-    Column({ space: 8 }) {
-      Row() {
-        Text('歌词偏移')
-          .fontSize(13)
-          .fontColor('#FFFFFFFF')
-        Blank()
-        Text(`${this.offsetMs > 0 ? '+' : ''}${this.offsetMs} ms`)
-          .fontSize(12)
-          .fontColor('#B3FFFFFF')
-        if (this.offsetMs !== 0) {
-          Text('重置')
+    Column({ space: 10 }) {
+      Column({ space: 8 }) {
+        Row() {
+          Text('歌词字号')
+            .fontSize(13)
+            .fontColor('#FFFFFFFF')
+          Blank()
+          Text(`${this.baseFontSize}`)
             .fontSize(12)
-            .fontColor(this.accentColor)
-            .padding({ left: 12 })
-            .onClick(() => this.setOffsetValue(0, true))
+            .fontColor('#B3FFFFFF')
         }
+        .width('100%')
+
+        Slider({
+          value: this.baseFontSize,
+          min: 16,
+          max: 28,
+          step: 1,
+          style: SliderStyle.OutSet
+        })
+          .selectedColor(this.accentColor)
+          .trackColor('#33FFFFFF')
+          .blockColor('#FFFFFFFF')
+          .trackThickness(3)
+          .onChange((value: number, mode: SliderChangeMode) => {
+            this.onFontSizeChange(value, mode);
+          })
       }
       .width('100%')
 
-      Slider({
-        value: this.offsetMs,
-        min: -5000,
-        max: 5000,
-        step: 100,
-        style: SliderStyle.OutSet
-      })
-        .selectedColor(this.accentColor)
-        .trackColor('#33FFFFFF')
-        .blockColor('#FFFFFFFF')
-        .trackThickness(3)
-        .onChange((value: number, mode: SliderChangeMode) => {
-          this.onOffsetChange(value, mode);
-        })
+      Column({ space: 8 }) {
+        Row() {
+          Text('歌词偏移')
+            .fontSize(13)
+            .fontColor('#FFFFFFFF')
+          Blank()
+          Text(`${this.offsetMs > 0 ? '+' : ''}${this.offsetMs} ms`)
+            .fontSize(12)
+            .fontColor('#B3FFFFFF')
+          if (this.offsetMs !== 0) {
+            Text('重置')
+              .fontSize(12)
+              .fontColor(this.accentColor)
+              .padding({ left: 12 })
+              .onClick(() => this.setOffsetValue(0, true))
+          }
+        }
+        .width('100%')
 
-      Row() {
-        Text('-0.5s')
-          .fontSize(11)
-          .fontColor('#B3FFFFFF')
-          .padding({ top: 4, bottom: 4 })
-          .onClick(() => this.setOffsetValue(this.offsetMs - 500, true))
-        Blank()
-        Text('拖动调整，保存后下次继续生效')
-          .fontSize(10)
-          .fontColor('#66FFFFFF')
-        Blank()
-        Text('+0.5s')
-          .fontSize(11)
-          .fontColor('#B3FFFFFF')
-          .padding({ top: 4, bottom: 4 })
-          .onClick(() => this.setOffsetValue(this.offsetMs + 500, true))
+        Slider({
+          value: this.offsetMs,
+          min: -5000,
+          max: 5000,
+          step: 100,
+          style: SliderStyle.OutSet
+        })
+          .selectedColor(this.accentColor)
+          .trackColor('#33FFFFFF')
+          .blockColor('#FFFFFFFF')
+          .trackThickness(3)
+          .onChange((value: number, mode: SliderChangeMode) => {
+            this.onOffsetChange(value, mode);
+          })
+
+        Row() {
+          Text('-0.5s')
+            .fontSize(11)
+            .fontColor('#B3FFFFFF')
+            .padding({ top: 4, bottom: 4 })
+            .onClick(() => this.setOffsetValue(this.offsetMs - 500, true))
+          Blank()
+          Text('拖动调整，保存后下次继续生效')
+            .fontSize(10)
+            .fontColor('#66FFFFFF')
+          Blank()
+          Text('+0.5s')
+            .fontSize(11)
+            .fontColor('#B3FFFFFF')
+            .padding({ top: 4, bottom: 4 })
+            .onClick(() => this.setOffsetValue(this.offsetMs + 500, true))
+        }
+        .width('100%')
       }
       .width('100%')
     }
@@ -469,31 +629,87 @@ export struct LyricsPanel {
   }
 
   @Builder
+  primarySegmentText(segment: LyricTextSegment, index: number, segIndex: number, enhanced: boolean) {
+    if (enhanced && segment.words.length > 0) {
+      Text() {
+        ForEach(segment.words, (word: LyricWord, wi: number) => {
+          Span(word.text)
+            .fontSize(this.lineSize(index))
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.wordColor(index, segment.wordOffset + wi))
+        }, (word: LyricWord, wi: number) =>
+          `w_${index}_${segIndex}_${segment.wordOffset + wi}_${word.timeMs}_${this.currentWordIndex}`)
+      }
+      .width('100%')
+      .textAlign(this.sideBySide() ? TextAlign.End : TextAlign.Center)
+      .opacity(this.lineOpacity(index))
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+    } else {
+      Text(segment.text)
+        .fontSize(this.lineSize(index))
+        .fontWeight(this.isCurrent(index) ? FontWeight.Bold : FontWeight.Normal)
+        .fontColor(this.lineColor(index))
+        .opacity(this.lineOpacity(index))
+        .width('100%')
+        .textAlign(this.sideBySide() ? TextAlign.End : TextAlign.Center)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .animation({ duration: 320, curve: Curve.EaseInOut })
+    }
+  }
+
+  @Builder
+  primaryLyricText(line: LyricLine, index: number) {
+    Column({ space: 2 }) {
+      ForEach(this.wrappedAt(index).primary, (segment: LyricTextSegment, segIndex: number) => {
+        this.primarySegmentText(segment, index, segIndex, this.isCurrent(index) && line.words.length > 0)
+      }, (segment: LyricTextSegment, segIndex: number) =>
+        `p_${index}_${segIndex}_${segment.wordOffset}_${segment.text.length}`)
+    }
+    .width(this.sideBySide() ? '48%' : '100%')
+  }
+
+  @Builder
+  translationSegments(index: number) {
+    Column({ space: 2 }) {
+      ForEach(this.wrappedAt(index).translation, (segment: LyricTextSegment, segIndex: number) => {
+        Text(segment.text)
+          .fontSize(this.translationSize(index))
+          .fontColor(this.translationColor(index))
+          .opacity(this.lineOpacity(index))
+          .width('100%')
+          .textAlign(this.sideBySide() ? TextAlign.Start : TextAlign.Center)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .animation({ duration: 320, curve: Curve.EaseInOut })
+      }, (segment: LyricTextSegment, segIndex: number) =>
+        `t_${index}_${segIndex}_${segment.text}`)
+    }
+    .width('100%')
+  }
+
+  @Builder
   lyricList() {
     List({ scroller: this.scroller }) {
       ForEach(this.lines, (line: LyricLine, index: number) => {
         ListItem() {
           Column({ space: 4 }) {
-            Text(line.text)
-              .fontSize(this.lineSize(index))
-              .fontWeight(this.isCurrent(index) ? FontWeight.Bold : FontWeight.Normal)
-              .fontColor(this.lineColor(index))
-              .opacity(this.lineOpacity(index))
+            if (this.sideBySide() && this.showTranslation() && line.translation.length > 0) {
+              Row({ space: LYRIC_SIDE_GAP }) {
+                this.primaryLyricText(line, index)
+                Column() {
+                  this.translationSegments(index)
+                }
+                .layoutWeight(1)
+              }
               .width('100%')
-              .textAlign(TextAlign.Center)
-              .maxLines(3)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .animation({ duration: 320, curve: Curve.EaseInOut })
-            if (line.translation.length > 0) {
-              Text(line.translation)
-                .fontSize(this.translationSize(index))
-                .fontColor(this.translationColor(index))
-                .opacity(this.lineOpacity(index))
-                .width('100%')
-                .textAlign(TextAlign.Center)
-                .maxLines(2)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .animation({ duration: 320, curve: Curve.EaseInOut })
+              .alignItems(VerticalAlign.Center)
+            } else {
+              this.primaryLyricText(line, index)
+              if (this.showTranslation() && line.translation.length > 0) {
+                this.translationSegments(index)
+              }
             }
           }
           .width('100%')
@@ -509,14 +725,18 @@ export struct LyricsPanel {
               .onAction(() => this.seekToLine(line, index))
           )
         }
-      }, (line: LyricLine, index: number) => `${index}_${line.timeMs}`)
+      }, (line: LyricLine, index: number) =>
+        `${index}_${line.timeMs}_${line.words.length}_${this.wrappedAt(index).primary.length}_${index === this.currentIndex ? this.currentWordIndex : -1}`)
     }
     .width('100%')
     .height('100%')
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
     .contentStartOffset(64)
-    .contentEndOffset(this.showOffset ? 280 : 120)
+    .contentEndOffset(this.showOffset ? 360 : 120)
+    .onAreaChange((oldValue: Area, newValue: Area) => {
+      this.onPanelWidthChanged(Number(newValue.width));
+    })
     .onTouch((event: TouchEvent) => {
       this.showToolbar();
       if (event.type === TouchType.Move) {

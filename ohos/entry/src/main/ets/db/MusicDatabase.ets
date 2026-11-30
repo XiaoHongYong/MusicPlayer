@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS tracks (
   file_path TEXT NOT NULL DEFAULT '',
   source_uri TEXT NOT NULL DEFAULT '',
   sync_file_id TEXT NOT NULL DEFAULT '',
+  sync_cover_file_id TEXT NOT NULL DEFAULT '',
   file_size INTEGER NOT NULL DEFAULT 0,
   cover_path TEXT NOT NULL DEFAULT '',
   favorite INTEGER NOT NULL DEFAULT 0,
@@ -85,6 +86,17 @@ CREATE TABLE IF NOT EXISTS app_state (
   value TEXT NOT NULL DEFAULT ''
 )`;
 
+const CREATE_SYNC_OUTBOX = `
+CREATE TABLE IF NOT EXISTS sync_outbox (
+  operation_id TEXT PRIMARY KEY,
+  collection TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  op TEXT NOT NULL DEFAULT 'upsert',
+  payload_json TEXT NOT NULL DEFAULT '',
+  node_time INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL DEFAULT 0
+)`;
+
 /**
  * RelationalStore 的初始化入口。所有仓储方法都在使用前调用 ready()。
  */
@@ -115,8 +127,10 @@ export class MusicDatabase {
     await store.executeSql(CREATE_LYRICS);
     await store.executeSql(CREATE_LYRIC_SEARCH_CACHE);
     await store.executeSql(CREATE_APP_STATE);
+    await store.executeSql(CREATE_SYNC_OUTBOX);
     MusicDatabase.store = store;
     await MusicDatabase.migrateSyncFileId(store);
+    await MusicDatabase.migrateSyncCoverFileId(store);
     await MusicDatabase.migrateEncodedMetadata(store);
     Logger.info(TAG, 'Database initialized');
   }
@@ -141,6 +155,33 @@ export class MusicDatabase {
     try {
       await store.executeSql(
         "ALTER TABLE tracks ADD COLUMN sync_file_id TEXT NOT NULL DEFAULT ''");
+    } catch (_e) {
+      // 列已存在时忽略
+    }
+    await store.executeSql(
+      'INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)', [flagKey, '1']);
+  }
+
+  /** 为目录级封面同步增加 sync_cover_file_id 列（已存在则忽略错误）。 */
+  private static async migrateSyncCoverFileId(store: relationalStore.RdbStore): Promise<void> {
+    const flagKey: string = 'schema_sync_cover_file_id_v1';
+    const flagRs: relationalStore.ResultSet = await store.querySql(
+      'SELECT value FROM app_state WHERE key = ? LIMIT 1', [flagKey]);
+    let done: boolean = false;
+    try {
+      if (flagRs.goToNextRow()) {
+        const index: number = flagRs.getColumnIndex('value');
+        done = !flagRs.isColumnNull(index) && flagRs.getString(index) === '1';
+      }
+    } finally {
+      flagRs.close();
+    }
+    if (done) {
+      return;
+    }
+    try {
+      await store.executeSql(
+        "ALTER TABLE tracks ADD COLUMN sync_cover_file_id TEXT NOT NULL DEFAULT ''");
     } catch (_e) {
       // 列已存在时忽略
     }

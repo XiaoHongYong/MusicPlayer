@@ -1,5 +1,5 @@
 /**
- * 媒体库中的一首歌曲。封面使用应用沙箱内的缩略图文件路径。
+ * 音乐库中的一首歌曲。封面使用应用沙箱内的缩略图文件路径。
  */
 export class Track {
   id: string = '';
@@ -12,6 +12,8 @@ export class Track {
   sourceUri: string = '';
   /** 局域网同步音频键（media:{id} / path:… / musicHash），空表示本地导入。 */
   syncFileId: string = '';
+  /** 局域网同步外置封面键（cover:{id}），空表示无目录级封面可拉。 */
+  syncCoverFileId: string = '';
   fileSize: number = 0;
   coverPath: string = '';
   favorite: boolean = false;
@@ -59,8 +61,16 @@ export class PlaylistInfo {
 }
 
 export class PlayHistoryEntry {
+  id: number = 0;
   track: Track = new Track();
   playedAt: number = 0;
+}
+
+/** 按自然日分组的播放历史。 */
+export class PlayHistoryDay {
+  dateKey: string = '';
+  label: string = '';
+  entries: PlayHistoryEntry[] = [];
 }
 
 export enum TrackSort {

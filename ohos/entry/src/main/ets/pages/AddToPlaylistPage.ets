@@ -7,10 +7,12 @@ import { LibraryEvents } from '../service/LibraryEvents';
 import { CoverImage } from '../components/CoverImage';
 import { AppIcon } from '../components/Icons';
 import { PlaylistNameDialog } from '../components/PlaylistNameDialog';
+import { ACCENT_STORAGE_KEY, DEFAULT_ACCENT } from '../common/Theme';
 
 @Entry
 @Component
 struct AddToPlaylistPage {
+  @StorageProp(ACCENT_STORAGE_KEY) accentColor: string = DEFAULT_ACCENT;
   @State playlists: PlaylistInfo[] = [];
   @State songTitle: string = '';
   @State songArtist: string = '';
@@ -95,7 +97,7 @@ struct AddToPlaylistPage {
           .height(30)
           .fontSize(12)
           .backgroundColor('#1A5A7BFF')
-          .fontColor($r('app.color.accent'))
+          .fontColor(this.accentColor)
           .onClick(() => {
             this.createDialog.open();
           })
@@ -137,7 +139,7 @@ struct AddToPlaylistPage {
                 Image($r('app.media.ic_add'))
                   .width(20)
                   .height(20)
-                  .fillColor($r('app.color.accent'))
+                  .fillColor(this.accentColor)
                   .draggable(false)
               }
               .width('100%')

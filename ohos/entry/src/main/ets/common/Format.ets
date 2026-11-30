@@ -30,6 +30,23 @@ export class Format {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
+  /** 存储占用展示（含 0 与 GB）。 */
+  static storageSize(bytes: number): string {
+    if (!Number.isFinite(bytes) || bytes <= 0) {
+      return '0 B';
+    }
+    if (bytes < 1024) {
+      return `${Math.round(bytes)} B`;
+    }
+    if (bytes < 1024 * 1024) {
+      return `${(bytes / 1024).toFixed(1)} KB`;
+    }
+    if (bytes < 1024 * 1024 * 1024) {
+      return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    }
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+
   static dateTime(timestamp: number): string {
     if (timestamp <= 0) {
       return '';

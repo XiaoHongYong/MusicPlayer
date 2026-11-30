@@ -1,4 +1,5 @@
 import { SystemBars } from '../common/SystemBars';
+import { ACCENT_STORAGE_KEY, DEFAULT_ACCENT } from '../common/Theme';
 import { AppSideMenu, SideMenuPage } from '../components/AppSideMenu';
 import { AppIcon } from '../components/Icons';
 import { SyncProgressStep, SyncService } from '../sync/SyncService';
@@ -11,6 +12,7 @@ import { router } from '@kit.ArkUI';
 @Entry
 @Component
 struct SyncPage {
+  @StorageProp(ACCENT_STORAGE_KEY) accentColor: string = DEFAULT_ACCENT;
   @State menuOpen: boolean = false;
   @State headline: string = '';
   @State detail: string = '';
@@ -135,13 +137,13 @@ struct SyncPage {
       if (this.stepState(id) === 'done') {
         Text('✓')
           .fontSize(14)
-          .fontColor($r('app.color.accent'))
+          .fontColor(this.accentColor)
           .width(18)
       } else if (this.stepState(id) === 'active') {
         LoadingProgress()
           .width(18)
           .height(18)
-          .color($r('app.color.accent'))
+          .color(this.accentColor)
       } else {
         Text('○')
           .fontSize(14)
@@ -179,18 +181,29 @@ struct SyncPage {
               LoadingProgress()
                 .width(14)
                 .height(14)
-                .color($r('app.color.accent'))
+                .color(this.accentColor)
               Text('同步中')
                 .fontSize(12)
-                .fontColor($r('app.color.accent'))
+                .fontColor(this.accentColor)
             }
             .padding({ left: 10, right: 10, top: 4, bottom: 4 })
             .borderRadius(999)
             .backgroundColor('#1A5A7BFF')
+            .margin({ right: 4 })
           }
+          AppIcon({
+            source: $r('app.media.ic_close'),
+            iconSize: 22,
+            color: $r('app.color.text_secondary'),
+            label: '关闭',
+            hitSize: 44,
+            onTap: () => {
+              router.back();
+            }
+          })
         }
         .width('100%')
-        .padding({ left: 8, right: 16, top: 10, bottom: 8 })
+        .padding({ left: 8, right: 8, top: 10, bottom: 8 })
 
         Scroll() {
           Column({ space: 16 }) {
@@ -232,7 +245,7 @@ struct SyncPage {
                   .width('100%')
                 this.stepRow('prepare', '准备连接')
                 this.stepRow('connecting', '建立会话')
-                this.stepRow('syncing', '同步媒体库')
+                this.stepRow('syncing', '同步音乐库')
                 this.stepRow('done', '完成')
                 if (this.progressLabel.length > 0) {
                   Text(this.progressLabel)
@@ -266,7 +279,7 @@ struct SyncPage {
                     .fontColor($r('app.color.text_primary'))
                     .layoutWeight(1)
                   Toggle({ type: ToggleType.Switch, isOn: this.autoSync })
-                    .selectedColor($r('app.color.accent'))
+                    .selectedColor(this.accentColor)
                     .onChange((on: boolean) => {
                       this.sync.setAutoSyncEnabled(on);
                       this.autoSync = on;
@@ -275,7 +288,7 @@ struct SyncPage {
                 .width('100%')
                 .padding({ top: 4, bottom: 4 })
 
-                Text('离开本页或下次打开应用时，仍会在后台自动同步。')
+                Text('同步会拉取全部曲库与音频。未完成或失败的文件，会在自动同步或点「立即同步」时继续下载。')
                   .fontSize(12)
                   .fontColor($r('app.color.text_secondary'))
                   .width('100%')
@@ -291,7 +304,7 @@ struct SyncPage {
               .width('100%')
             } else {
               Column({ space: 12 }) {
-                Text('加入电脑后即可同步媒体库、歌单与播放记录。')
+                Text('加入电脑后即可同步音乐库、歌单与播放记录。')
                   .fontSize(14)
                   .fontColor($r('app.color.text_secondary'))
                   .lineHeight(20)

@@ -58,6 +58,15 @@ struct PlayHistoryDay {
 
 using VecPlayHistoryDays = vector<PlayHistoryDay>;
 
+/** LAN Sync 用：原始播放历史行（按表 id 升序分页）。 */
+struct PlayHistoryRawRow {
+    int64_t                     rowId = 0;
+    int                         songId = 0;
+    int64_t                     playedAtMs = 0;
+};
+
+using VecPlayHistoryRaw = vector<PlayHistoryRawRow>;
+
 cstr_t mediaCategoryTypeToString(MediaCategory::Type type);
 
 enum MediaLibOrderBy {
@@ -156,6 +165,8 @@ public:
     ResultCode addPlayHistory(int songId, cstr_t playedAt);
     void cleanupPlayHistory(int keepDays = 30);
     VecPlayHistoryDays getRecentPlayHistory(int days);
+    /** 同步导出：id > afterRowId，近 keepDays 天，按 id 升序。 */
+    VecPlayHistoryRaw listPlayHistoryRaw(int64_t afterRowId, size_t limit, int keepDays = 30);
 
 public:
     int init();

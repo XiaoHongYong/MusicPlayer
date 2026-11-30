@@ -294,7 +294,9 @@ int cbFileBegin(void *userdata, const char *meta_json) {
     }
     ensureDir(st->filesRoot);
     std::string name = safeFileIdName(fileId);
-    std::string finalPath = st->filesRoot + name + ".audio";
+    // cover:{id} 落盘为 .jpg，供 UI 直接当封面路径；音频仍用 .audio。
+    const char *ext = (fileId.size() >= 6 && fileId.compare(0, 6, "cover:") == 0) ? ".jpg" : ".audio";
+    std::string finalPath = st->filesRoot + name + ext;
     std::string tmpPath = finalPath + ".part";
     FILE *fp = std::fopen(tmpPath.c_str(), "wb+");
     if (!fp) {
@@ -481,6 +483,12 @@ bool readUtf8Arg(napi_env env, napi_value v, std::string &out) {
     }
     out.assign(buf.data(), written);
     return true;
+}
+
+napi_value MakeInt32(napi_env env, int32_t v) {
+    napi_value out = nullptr;
+    napi_create_int32(env, v, &out);
+    return out;
 }
 
 napi_value MakeBool(napi_env env, bool v) {
@@ -1014,6 +1022,43 @@ napi_value DownloadFile(napi_env env, napi_callback_info info) {
     return promise;
 }
 
+napi_value EnqueueChanges(napi_env env, napi_callback_info info) {
+#ifdef LANSYNC_STUB
+    (void)info;
+    g_lastError = "LANSYNC_STUB";
+    return MakeInt32(env, -1);
+#else
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    std::string json;
+    if (argc < 1 || !readUtf8Arg(env, args[0], json) || json.empty()) {
+        g_lastError = "changes_json required";
+        return MakeInt32(env, -2);
+    }
+    LanSyncHandle *client = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        client = g_client;
+    }
+    if (!client) {
+        g_lastError = "client not initialized";
+        return MakeInt32(env, -1);
+    }
+    std::lock_guard<std::mutex> opLock(g_clientOpMu);
+    int rc = lansync_client_enqueue_changes(client, json.c_str());
+    if (rc < 0) {
+        g_lastError = takeCString(lansync_last_error());
+        OH_LOG_ERROR(LOG_APP, "enqueueChanges failed rc=%{public}d err=%{public}s", rc,
+                     g_lastError.c_str());
+        return MakeInt32(env, rc);
+    }
+    g_lastError.clear();
+    OH_LOG_INFO(LOG_APP, "enqueueChanges ok count=%{public}d", rc);
+    return MakeInt32(env, rc);
+#endif
+}
+
 napi_value Unpair(napi_env env, napi_callback_info /*info*/) {
 #ifdef LANSYNC_STUB
     return MakeBool(env, false);
@@ -1106,6 +1151,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"addManual", nullptr, AddManual, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"pair", nullptr, Pair, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"syncOnce", nullptr, SyncOnce, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"enqueueChanges", nullptr, EnqueueChanges, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"downloadFile", nullptr, DownloadFile, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"pairingStatus", nullptr, PairingStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"unpair", nullptr, Unpair, nullptr, nullptr, nullptr, napi_default, nullptr},

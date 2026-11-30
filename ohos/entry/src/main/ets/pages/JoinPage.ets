@@ -1,4 +1,5 @@
 import { SystemBars } from '../common/SystemBars';
+import { ACCENT_STORAGE_KEY, DEFAULT_ACCENT } from '../common/Theme';
 import { AppSideMenu, SideMenuPage } from '../components/AppSideMenu';
 import { AppIcon } from '../components/Icons';
 import { ServerCandidateView, SyncService } from '../sync/SyncService';
@@ -14,6 +15,7 @@ const TAG = 'JoinPage';
 @Entry
 @Component
 struct JoinPage {
+  @StorageProp(ACCENT_STORAGE_KEY) accentColor: string = DEFAULT_ACCENT;
   @State menuOpen: boolean = false;
   @State statusText: string = '';
   @State candidates: ServerCandidateView[] = [];
@@ -144,9 +146,19 @@ struct JoinPage {
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.text_primary'))
             .layoutWeight(1)
+          AppIcon({
+            source: $r('app.media.ic_close'),
+            iconSize: 22,
+            color: $r('app.color.text_secondary'),
+            label: '关闭',
+            hitSize: 44,
+            onTap: () => {
+              router.back();
+            }
+          })
         }
         .width('100%')
-        .padding({ left: 8, right: 16, top: 10, bottom: 8 })
+        .padding({ left: 8, right: 8, top: 10, bottom: 8 })
 
         Scroll() {
           Column({ space: 14 }) {
@@ -165,7 +177,7 @@ struct JoinPage {
                   LoadingProgress()
                     .width(16)
                     .height(16)
-                    .color($r('app.color.accent'))
+                    .color(this.accentColor)
                   Text(this.progressLabel || (this.pairingBusy ? '等待电脑批准…' : '搜索中…'))
                     .fontSize(13)
                     .fontColor($r('app.color.text_secondary'))
@@ -204,7 +216,7 @@ struct JoinPage {
                     if (this.selectedServerId === c.server_id) {
                       Text('已选')
                         .fontSize(12)
-                        .fontColor($r('app.color.accent'))
+                        .fontColor(this.accentColor)
                     }
                   }
                   .width('100%')

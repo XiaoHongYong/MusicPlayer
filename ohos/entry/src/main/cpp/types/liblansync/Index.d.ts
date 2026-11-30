@@ -21,6 +21,9 @@ export const pair: (serverId: string, passcode: string) => Promise<boolean>;
 /** Connect session + sync once on a worker thread; returns summary JSON. */
 export const syncOnce: () => Promise<string>;
 
+/** Enqueue LocalChange JSON array into native outbox. Returns count or <0. */
+export const enqueueChanges: (changesJson: string) => number;
+
 /** Download one audio file by file_id; returns summary JSON including local path. */
 export const downloadFile: (fileId: string) => Promise<string>;
 

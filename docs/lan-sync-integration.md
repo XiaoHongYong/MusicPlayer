@@ -74,7 +74,7 @@ flowchart TB
 
 ### 桌面（macOS / Windows）
 
-`./build.sh` 在 `-g` / `-b` 前会自动调用 `tools/build_lan_sync.sh`（Debug → debug，Release → release），无需手动预编译。
+`./build.sh` 在 `-g` / `-b` 前会自动调用 `tools/build_lan_sync.sh`（宿主 Debug/Release 都走 `cargo --release`，避免双份 `target/debug`），无需手动预编译。
 
 ```bash
 ./build.sh Debug -g -b
@@ -109,7 +109,7 @@ NAPI 模块 `lansync` 封装 FFI；ArkTS `SyncService` 驱动 `SyncPage`。
 1. 偏好 `LanSync.Role`=`server`|`client`（空=未选择）。启动时：server 自动起 HTTPS；client 初始化并尝试自动同步。
 2. 浏览器媒体中心 `/sync`：首次进入引导选择角色；日常为「主面板 + Settings」；Settings 可改角色（改后立即按角色启停/同步）。
 3. REST：`/api/v1/sync/status`、`/sync/settings`、`/sync/client/*`、`/sync/server/start|stop|pairing|approve|reject|devices`。
-4. 业务实现 `MusicSyncNode`：`music_tracks` 已从 `CMediaLibrary` 导出快照；`file_stat` / `file_read_chunk` 已接 FileProvider；歌单仍逐步接全。
+4. 业务实现 `MusicSyncNode`：曲目/歌单/评分/收藏/播放历史/歌词快照已导出（收藏暂由评分≥4 星映射）；`file_stat` / `file_read_chunk` 已接 FileProvider。
 
 与现有 `LocalServer`（媒体中心，HTTP `12120`）分离：LAN Sync 使用独立端口与 TLS。
 
@@ -125,21 +125,83 @@ NAPI 模块 `lansync` 封装 FFI；ArkTS `SyncService` 驱动 `SyncPage`。
 | `source_path` | 桌面本地路径（手机仅作展示/去重） |
 | `file_size` `added_at` `rating` `play_count` `deleted` | 元数据；`rating` 已归一到 0–5 |
 | `file_id` | 音频传输键：优先 `media:{Media::ID}`；兼容旧的 `path:…` / `musicHash` |
+| `cover_file_id` | 可选；目录级外置封面键 `cover:{Media::ID}`（仅桌面扫到同目录封面图时导出） |
+
+### `music_playlists` payload v1
+
+`entity_id`：桌面 `Playlist::id` 十进制。`updated_at`：`timeModified * 1000`。
+
+| payload 字段 | 说明 |
+| --- | --- |
+| `name` | 歌单名 |
+| `rating` | 可选，归一到 0–5 |
+| `deleted` | 快照/增量删除标记 |
+
+### `music_playlist_tracks` payload v1
+
+`entity_id`：`{playlist_id}:{track_id}`。`updated_at`：所属歌单的修改时间。
+
+| payload 字段 | 说明 |
+| --- | --- |
+| `playlist_id` `track_id` | 字符串形式的桌面 ID |
+| `position` | 歌单内顺序（从 0 起） |
+| `deleted` | 成员删除标记 |
+
+### `music_ratings` payload v1
+
+`entity_id`：曲目 `Media::ID` 十进制。仅导出评分 > 0 的曲目。
+
+| payload 字段 | 说明 |
+| --- | --- |
+| `rating` | 0–5 |
+| `deleted` | 清除评分 |
+
+### `music_favorites` payload v1
+
+`entity_id`：曲目 `Media::ID` 十进制。桌面暂无独立收藏字段，当前把评分 ≥4 星导出为收藏。
+
+| payload 字段 | 说明 |
+| --- | --- |
+| `favorite` | 是否收藏 |
+| `deleted` | 取消收藏 |
+
+### `music_play_history` payload v1
+
+`entity_id`：`{track_id}:{played_at_ms}`。仅导出近 30 天；游标按表行 `id`：`music_play_history:{rowId}`。
+
+| payload 字段 | 说明 |
+| --- | --- |
+| `track_id` | 桌面 `Media::ID` 十进制 |
+| `played_at` | epoch ms |
+| `deleted` | 删除标记（MVP 快照一般不发） |
+
+### `music_lyrics` payload v1
+
+`entity_id`：曲目 id。正文写入 collection（不走 File Transfer）；单条上限约 256 KiB。
+
+| payload 字段 | 说明 |
+| --- | --- |
+| `track_id` | 曲目 id |
+| `content` | LRC/文本歌词 |
+| `source` | `lrc` / `embedded` / `txt` |
+| `offset_ms` | MVP 固定 0 |
+| `deleted` | 清除歌词 |
 
 ## 鸿蒙集成点
 
 1. 侧滑菜单「同步」→ `SyncPage`：状态、进度、后台自动同步；未配对引导「加入」。
-2. `JoinPage`：发现、手动连接、验证码配对；成功后自动同步并回同步中心。
-3. `SyncService`：发现/配对/会话/启动与回前台自动同步；`setApplyHandler` 把快照落到曲库。
-4. `SyncApplyService` + `TrackRepository.upsertFromSync`：写入曲目元数据与 `sync_file_id`。
-5. `SyncFileService`：元数据同步后按 `sync_file_id` 调用 `lansync.downloadFile` 落盘并回写 `file_path`。
+2. `JoinPage`：发现、手动连接（IP:端口）、验证码配对；成功后自动同步并回同步中心。
+3. `SyncService`：发现/配对/会话/启动与回前台自动同步；`setApplyHandler` 把快照落到曲库；同步流程中始终拉取全部待下载音频（失败/未完成项下次自动或「立即同步」继续）。
+4. `SyncApplyService`：写入曲目、歌单、评分、收藏、播放历史、歌词（用户本地/在线歌词不被同步覆盖）。
+5. `SyncFileService`：元数据同步后先按 `sync_cover_file_id` 拉目录封面（`cover:` → `.jpg`），再按 `sync_file_id` 拉音频；下载后按 payload `sha256` 校验（失败删坏文件并待重试）；无目录封面时音频落盘后尝试内嵌图抽取；电脑删曲后鸿蒙 `setMissing` 清理沙箱音频与封面。不提供按专辑/歌单勾选下载。
+6. `SyncOutboxService`：手机收藏/评分/歌单（含新建）/成员与改名删除/播放历史/用户歌词与偏移写入 SQLite outbox；`syncOnce` 前经 `lansync_client_enqueue_changes` 刷入 Rust MemoryOutbox 并 push。桌面 `cbApplyChanges` 落地评分、收藏（≥4 星映射）、歌单改名/删/成员与排序、手机新建歌单 `Merged`（回传 `assigned_id`）、播放历史、旁路 `.lrc` 歌词与偏移。
 
 ## 状态
 
 | 项 | 状态 |
 | --- | --- |
 | 协议核心 crate | 已有 |
-| runtime + FFI | 已接入主仓；含 `lansync_client_download_file` |
-| 桌面 C++ 包装与 CMake | 可启停；`music_tracks` 快照 + FileProvider |
-| 完整媒体库 Provider | 曲目元数据与音频下载已接；歌单待续 |
-| 鸿蒙 NAPI + SyncPage | UI + 自动同步 + 元数据落库 + 音频下载队列 |
+| runtime + FFI | 已接入主仓；含 download_file / enqueue_changes |
+| 桌面 C++ 包装与 CMake | 可启停；快照 + FileProvider（含 `cover:`）；apply 已接评分/收藏/歌单/历史/歌词 |
+| 完整媒体库 Provider | 电脑→手机主路径已接齐；手机→电脑收藏/评分/歌单（含新建 id 融合）/历史/用户歌词与偏移已接 |
+| 鸿蒙 NAPI + SyncPage | UI + 自动同步 + 全量落库 + 封面/音频下载（SHA）+ 删曲清盘 + outbox 回写 |

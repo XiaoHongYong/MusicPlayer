@@ -2,12 +2,15 @@ import { promptAction, router, window } from '@kit.ArkUI';
 import { AppContext } from '../common/AppContext';
 import { Format } from '../common/Format';
 import { SystemBars } from '../common/SystemBars';
+import { ACCENT_STORAGE_KEY, DEFAULT_ACCENT } from '../common/Theme';
 import { NavigationState } from '../common/NavigationState';
 import { AlbumInfo, ArtistInfo, PlaylistInfo, Track, TrackSort } from '../model/Track';
+import { LyricSearchHit } from '../model/Lyric';
 import { PlayerListener, PlayerSnapshot } from '../model/PlayerTypes';
 import { MusicDatabase } from '../db/MusicDatabase';
 import { TrackRepository } from '../db/TrackRepository';
 import { PlaylistRepository } from '../db/PlaylistRepository';
+import { LyricRepository } from '../db/LyricRepository';
 import { PlayerService } from '../service/PlayerService';
 import { LibraryEvents } from '../service/LibraryEvents';
 import { ImportResult, ImportService } from '../service/ImportService';
@@ -24,11 +27,13 @@ const TAB_ALBUMS: number = 1;
 const TAB_ARTISTS: number = 2;
 const TAB_PLAYLISTS: number = 3;
 const TAB_FAVORITES: number = 4;
-const TAB_RECENT: number = 5;
+const TAB_RATED: number = 5;
+const TAB_RECENT: number = 6;
 
 @Entry
 @Component
 struct Index {
+  @StorageProp(ACCENT_STORAGE_KEY) accentColor: string = DEFAULT_ACCENT;
   @State player: PlayerSnapshot = PlayerService.get().snapshot();
   @State activeTab: number = TAB_SONGS;
   @State songs: Track[] = [];
@@ -38,6 +43,8 @@ struct Index {
   @State artists: ArtistInfo[] = [];
   @State playlists: PlaylistInfo[] = [];
   @State favorites: Track[] = [];
+  @State ratedTracks: Track[] = [];
+  @State ratedMin: number = 4;
   @State recentPlayed: Track[] = [];
   @State recentAdded: Track[] = [];
   @State recentMode: number = 0;
@@ -45,6 +52,8 @@ struct Index {
   @State searchTracks: Track[] = [];
   @State searchAlbums: AlbumInfo[] = [];
   @State searchArtists: ArtistInfo[] = [];
+  @State searchPlaylists: PlaylistInfo[] = [];
+  @State searchLyrics: LyricSearchHit[] = [];
   @State importing: boolean = false;
   @State importMessage: string = '';
   @State miniPlayerShift: number = 0;
@@ -181,6 +190,10 @@ struct Index {
     this.favorites = await TrackRepository.favorites();
   }
 
+  private async loadRated(): Promise<void> {
+    this.ratedTracks = await TrackRepository.byMinRating(this.ratedMin);
+  }
+
   private async loadRecent(): Promise<void> {
     this.recentPlayed = await TrackRepository.recentlyPlayed(100);
     this.recentAdded = await TrackRepository.recentlyAdded(100);
@@ -209,6 +222,9 @@ struct Index {
       case TAB_FAVORITES:
         this.loadFavorites();
         break;
+      case TAB_RATED:
+        this.loadRated();
+        break;
       case TAB_RECENT:
         this.loadRecent();
         break;
@@ -223,6 +239,7 @@ struct Index {
     this.artists = [];
     this.playlists = [];
     this.favorites = [];
+    this.ratedTracks = [];
     this.recentPlayed = [];
     this.recentAdded = [];
     this.songTotal = 0;
@@ -244,6 +261,8 @@ struct Index {
       this.searchTracks = [];
       this.searchAlbums = [];
       this.searchArtists = [];
+      this.searchPlaylists = [];
+      this.searchLyrics = [];
       return;
     }
     this.searchTimer = setTimeout(() => {
@@ -256,12 +275,25 @@ struct Index {
     const tracks: Track[] = await TrackRepository.search(query, 100);
     const albums: AlbumInfo[] = await TrackRepository.searchAlbums(query, 30);
     const artists: ArtistInfo[] = await TrackRepository.searchArtists(query, 30);
+    const playlists: PlaylistInfo[] = await PlaylistRepository.search(query, 30);
+    const lyrics: LyricSearchHit[] = await LyricRepository.searchContent(query, 30);
     if (this.searchText.trim() !== query) {
       return;
     }
     this.searchTracks = tracks;
     this.searchAlbums = albums;
     this.searchArtists = artists;
+    this.searchPlaylists = playlists;
+    this.searchLyrics = lyrics;
+  }
+
+  private async playLyricHit(hit: LyricSearchHit): Promise<void> {
+    const track: Track | null = await TrackRepository.getById(hit.trackId);
+    if (track === null) {
+      promptAction.showToast({ message: '歌曲不存在或已失效' });
+      return;
+    }
+    this.playTrackFrom([track], track);
   }
 
   private indexOfTrack(list: Track[], track: Track): number {
@@ -283,65 +315,113 @@ struct Index {
     });
   }
 
-  private async playAllSongs(shuffle: boolean): Promise<void> {
-    const all: Track[] = await TrackRepository.all();
-    if (all.length === 0) {
-      promptAction.showToast({ message: '曲库为空，请先导入音乐' });
-      return;
-    }
-    if (shuffle) {
-      for (let i = all.length - 1; i > 0; i--) {
-        const j: number = Math.floor(Math.random() * (i + 1));
-        const temp: Track = all[i];
-        all[i] = all[j];
-        all[j] = temp;
-      }
-      PlayerService.get().setShuffle(true);
-    }
-    PlayerService.get().playFromList(all, 0).catch((error: Error) => {
-      promptAction.showToast({ message: `播放失败：${error.message}` });
-    });
-  }
-
-  private cycleSort(): void {
-    switch (this.songSort) {
-      case TrackSort.TITLE:
-        this.songSort = TrackSort.ARTIST;
-        break;
-      case TrackSort.ARTIST:
-        this.songSort = TrackSort.ADDED;
-        break;
-      case TrackSort.ADDED:
-        this.songSort = TrackSort.ALBUM;
-        break;
-      default:
-        this.songSort = TrackSort.TITLE;
-        break;
-    }
-    this.loadSongs(true);
-  }
-
-  private sortLabel(): string {
-    switch (this.songSort) {
-      case TrackSort.ARTIST:
-        return '按艺术家';
-      case TrackSort.ADDED:
-        return '按添加时间';
-      case TrackSort.ALBUM:
-        return '按专辑';
-      default:
-        return '按标题';
-    }
-  }
-
   private playNext(track: Track): void {
     PlayerService.get().enqueueNext(track);
     promptAction.showToast({ message: '已添加到下一首播放' });
   }
 
+  private insertAndPlay(track: Track): void {
+    PlayerService.get().insertAndPlay(track).catch((error: Error) => {
+      promptAction.showToast({ message: `插播失败：${error.message}` });
+    });
+  }
+
   private addToQueue(track: Track): void {
     PlayerService.get().appendToQueue(track);
     promptAction.showToast({ message: '已添加到播放队列' });
+  }
+
+  private async loadCollectionTracks(kind: string, name: string): Promise<Track[]> {
+    if (kind === 'artist') {
+      return TrackRepository.artistTracks(name);
+    }
+    return TrackRepository.albumTracks(name);
+  }
+
+  private async playCollection(kind: string, name: string): Promise<void> {
+    const tracks: Track[] = await this.loadCollectionTracks(kind, name);
+    if (tracks.length === 0) {
+      promptAction.showToast({ message: '没有可播放的歌曲' });
+      return;
+    }
+    PlayerService.get().playFromList(tracks.slice(0), 0).catch((error: Error) => {
+      promptAction.showToast({ message: `播放失败：${error.message}` });
+    });
+  }
+
+  private async playNextCollection(kind: string, name: string): Promise<void> {
+    const tracks: Track[] = await this.loadCollectionTracks(kind, name);
+    if (tracks.length === 0) {
+      promptAction.showToast({ message: '没有可播放的歌曲' });
+      return;
+    }
+    PlayerService.get().enqueueNextMany(tracks);
+    promptAction.showToast({ message: `已添加 ${tracks.length} 首到下一首播放` });
+  }
+
+  private async insertAndPlayCollection(kind: string, name: string): Promise<void> {
+    const tracks: Track[] = await this.loadCollectionTracks(kind, name);
+    if (tracks.length === 0) {
+      promptAction.showToast({ message: '没有可播放的歌曲' });
+      return;
+    }
+    PlayerService.get().insertAndPlayMany(tracks).catch((error: Error) => {
+      promptAction.showToast({ message: `插播失败：${error.message}` });
+    });
+  }
+
+  private async addCollectionToQueue(kind: string, name: string): Promise<void> {
+    const tracks: Track[] = await this.loadCollectionTracks(kind, name);
+    if (tracks.length === 0) {
+      promptAction.showToast({ message: '没有可添加的歌曲' });
+      return;
+    }
+    PlayerService.get().appendToQueueMany(tracks);
+    promptAction.showToast({ message: `已添加 ${tracks.length} 首到播放队列` });
+  }
+
+  @Builder
+  albumMoreMenu(album: AlbumInfo) {
+    Menu() {
+      MenuItem({ content: '播放全部' })
+        .onClick(() => {
+          void this.playCollection('album', album.name);
+        })
+      MenuItem({ content: '下一首播放' })
+        .onClick(() => {
+          void this.playNextCollection('album', album.name);
+        })
+      MenuItem({ content: '立即插播' })
+        .onClick(() => {
+          void this.insertAndPlayCollection('album', album.name);
+        })
+      MenuItem({ content: '添加到播放队列' })
+        .onClick(() => {
+          void this.addCollectionToQueue('album', album.name);
+        })
+    }
+  }
+
+  @Builder
+  artistMoreMenu(artist: ArtistInfo) {
+    Menu() {
+      MenuItem({ content: '播放全部' })
+        .onClick(() => {
+          void this.playCollection('artist', artist.name);
+        })
+      MenuItem({ content: '下一首播放' })
+        .onClick(() => {
+          void this.playNextCollection('artist', artist.name);
+        })
+      MenuItem({ content: '立即插播' })
+        .onClick(() => {
+          void this.insertAndPlayCollection('artist', artist.name);
+        })
+      MenuItem({ content: '添加到播放队列' })
+        .onClick(() => {
+          void this.addCollectionToQueue('artist', artist.name);
+        })
+    }
   }
 
   private async toggleFavoriteOf(track: Track): Promise<void> {
@@ -384,6 +464,120 @@ struct Index {
     LibraryEvents.notify();
   }
 
+  private async playPlaylist(playlist: PlaylistInfo): Promise<void> {
+    const tracks: Track[] = await PlaylistRepository.tracks(playlist.id);
+    if (tracks.length === 0) {
+      promptAction.showToast({ message: '歌单为空' });
+      return;
+    }
+    PlayerService.get().playFromList(tracks.slice(0), 0).catch((error: Error) => {
+      promptAction.showToast({ message: `播放失败：${error.message}` });
+    });
+  }
+
+  private async playNextPlaylist(playlist: PlaylistInfo): Promise<void> {
+    const tracks: Track[] = await PlaylistRepository.tracks(playlist.id);
+    if (tracks.length === 0) {
+      promptAction.showToast({ message: '歌单为空' });
+      return;
+    }
+    PlayerService.get().enqueueNextMany(tracks);
+    promptAction.showToast({ message: `已添加 ${tracks.length} 首到下一首播放` });
+  }
+
+  private async insertAndPlayPlaylist(playlist: PlaylistInfo): Promise<void> {
+    const tracks: Track[] = await PlaylistRepository.tracks(playlist.id);
+    if (tracks.length === 0) {
+      promptAction.showToast({ message: '歌单为空' });
+      return;
+    }
+    PlayerService.get().insertAndPlayMany(tracks).catch((error: Error) => {
+      promptAction.showToast({ message: `插播失败：${error.message}` });
+    });
+  }
+
+  private async addPlaylistToQueue(playlist: PlaylistInfo): Promise<void> {
+    const tracks: Track[] = await PlaylistRepository.tracks(playlist.id);
+    if (tracks.length === 0) {
+      promptAction.showToast({ message: '歌单为空' });
+      return;
+    }
+    PlayerService.get().appendToQueueMany(tracks);
+    promptAction.showToast({ message: `已添加 ${tracks.length} 首到播放队列` });
+  }
+
+  private openRenamePlaylistDialog(playlist: PlaylistInfo): void {
+    const dialog: CustomDialogController = new CustomDialogController({
+      builder: PlaylistNameDialog({
+        dialogTitle: '重命名歌单',
+        initialName: playlist.name,
+        onConfirm: (name: string) => {
+          this.renamePlaylist(playlist.id, name);
+        }
+      }),
+      autoCancel: true,
+      alignment: DialogAlignment.Center
+    });
+    dialog.open();
+  }
+
+  private async renamePlaylist(id: string, name: string): Promise<void> {
+    await PlaylistRepository.rename(id, name);
+    promptAction.showToast({ message: '歌单已重命名' });
+    LibraryEvents.notify();
+  }
+
+  private confirmDeletePlaylist(playlist: PlaylistInfo): void {
+    AlertDialog.show({
+      title: '删除歌单',
+      message: `确定删除「${playlist.name}」吗？歌曲文件不会被删除。`,
+      primaryButton: {
+        value: '取消',
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: '删除',
+        fontColor: '#FF4D4F',
+        action: () => {
+          this.deletePlaylist(playlist.id);
+        }
+      }
+    });
+  }
+
+  private async deletePlaylist(id: string): Promise<void> {
+    await PlaylistRepository.remove(id);
+    promptAction.showToast({ message: '歌单已删除' });
+    LibraryEvents.notify();
+  }
+
+  @Builder
+  playlistMoreMenu(playlist: PlaylistInfo) {
+    Menu() {
+      MenuItem({ content: '播放全部' })
+        .onClick(() => {
+          void this.playPlaylist(playlist);
+        })
+      MenuItem({ content: '下一首播放' })
+        .onClick(() => {
+          void this.playNextPlaylist(playlist);
+        })
+      MenuItem({ content: '立即插播' })
+        .onClick(() => {
+          void this.insertAndPlayPlaylist(playlist);
+        })
+      MenuItem({ content: '添加到播放队列' })
+        .onClick(() => {
+          void this.addPlaylistToQueue(playlist);
+        })
+      MenuItem({ content: '重命名' })
+        .onClick(() => this.openRenamePlaylistDialog(playlist))
+      MenuItem({ content: '删除歌单' })
+        .onClick(() => this.confirmDeletePlaylist(playlist))
+    }
+  }
+
   private async importMusic(): Promise<void> {
     if (this.importing) {
       return;
@@ -418,7 +612,7 @@ struct Index {
           this.menuOpen = true;
         }
       })
-      Column({ space: 2 }) {
+      Row({ space: 8 }) {
         Text('音乐库')
           .fontSize(26)
           .fontWeight(FontWeight.Bold)
@@ -426,19 +620,10 @@ struct Index {
         Text(`${this.songTotal} 首歌曲`)
           .fontSize(11)
           .fontColor($r('app.color.text_secondary'))
+          .margin({ top: 8 })
       }
-      .alignItems(HorizontalAlign.Start)
+      .alignItems(VerticalAlign.Bottom)
       .layoutWeight(1)
-
-      Button(this.importing ? '导入中' : '导入')
-        .height(32)
-        .fontSize(13)
-        .backgroundColor($r('app.color.accent'))
-        .fontColor('#FFFFFFFF')
-        .enabled(!this.importing)
-        .onClick(() => {
-          this.importMusic();
-        })
     }
     .width('100%')
     .padding({ left: 8, right: 16, top: 10, bottom: 6 })
@@ -447,7 +632,7 @@ struct Index {
 
   @Builder
   searchBar() {
-    Search({ value: this.searchText, placeholder: '搜索歌曲、专辑、艺术家' })
+    Search({ value: this.searchText, placeholder: '搜索歌曲、专辑、艺术家、歌单、歌词' })
       .height(38)
       .margin({ left: 16, right: 16, top: 4, bottom: 6 })
       .backgroundColor('#12000000')
@@ -478,32 +663,6 @@ struct Index {
   @Builder
   songsTab() {
     Column() {
-      Row({ space: 10 }) {
-        Button('播放全部')
-          .height(32)
-          .fontSize(12)
-          .backgroundColor($r('app.color.accent'))
-          .fontColor('#FFFFFFFF')
-          .onClick(() => {
-            this.playAllSongs(false);
-          })
-        Button('随机播放')
-          .height(32)
-          .fontSize(12)
-          .backgroundColor('#1A5A7BFF')
-          .fontColor($r('app.color.accent'))
-          .onClick(() => {
-            this.playAllSongs(true);
-          })
-        Blank()
-        Text(this.sortLabel())
-          .fontSize(12)
-          .fontColor($r('app.color.accent'))
-          .onClick(() => this.cycleSort())
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 6, bottom: 6 })
-
       if (this.songs.length === 0) {
         this.emptyLibrary()
       } else {
@@ -516,6 +675,7 @@ struct Index {
                   this.playTrackFrom(this.songs, item);
                 },
                 onPlayNext: (item: Track) => this.playNext(item),
+                onInsertAndPlay: (item: Track) => this.insertAndPlay(item),
                 onAddToQueue: (item: Track) => this.addToQueue(item),
                 onToggleFavorite: (item: Track) => {
                   this.toggleFavoriteOf(item);
@@ -558,22 +718,31 @@ struct Index {
             GridItem() {
               Column({ space: 6 }) {
                 CoverImage({ path: album.coverPath, coverSize: 140, radius: 12 })
-                Text(album.name)
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor($r('app.color.text_primary'))
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width('100%')
-                Text(album.artist.length > 0 ? album.artist : '未知艺术家')
-                  .fontSize(11)
-                  .fontColor($r('app.color.text_secondary'))
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width('100%')
+                  .onClick(() => this.openAlbum(album))
+
+                Column({ space: 2 }) {
+                  Text(album.name)
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('app.color.text_primary'))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .textAlign(TextAlign.Center)
+                    .width('100%')
+                  Text(album.artist.length > 0 ? album.artist : '未知艺术家')
+                    .fontSize(11)
+                    .fontColor($r('app.color.text_secondary'))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .textAlign(TextAlign.Center)
+                    .width('100%')
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Center)
+                .bindMenu(this.albumMoreMenu(album))
               }
               .width('100%')
-              .onClick(() => this.openAlbum(album))
+              .alignItems(HorizontalAlign.Center)
             }
           }, (album: AlbumInfo) => `${album.name}_${album.artist}`)
         }
@@ -599,29 +768,37 @@ struct Index {
           ForEach(this.artists, (artist: ArtistInfo) => {
             ListItem() {
               Row({ space: 12 }) {
-                CoverImage({ path: artist.coverPath, coverSize: 48, radius: 24 })
-                Column({ space: 3 }) {
-                  Text(artist.name)
-                    .fontSize(15)
-                    .fontColor($r('app.color.text_primary'))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .width('100%')
-                  Text(`${artist.trackCount} 首歌曲`)
-                    .fontSize(11)
-                    .fontColor($r('app.color.text_secondary'))
+                Row({ space: 12 }) {
+                  CoverImage({ path: artist.coverPath, coverSize: 48, radius: 24 })
+                  Column({ space: 3 }) {
+                    Text(artist.name)
+                      .fontSize(15)
+                      .fontColor($r('app.color.text_primary'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                    Text(`${artist.trackCount} 首歌曲`)
+                      .fontSize(11)
+                      .fontColor($r('app.color.text_secondary'))
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
                 }
                 .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
-                Image($r('app.media.ic_chevron_right'))
-                  .width(20)
-                  .height(20)
-                  .fillColor($r('app.color.text_secondary'))
-                  .draggable(false)
+                .onClick(() => this.openArtist(artist))
+
+                Stack() {
+                  Image($r('app.media.ic_more_horiz'))
+                    .width(22)
+                    .height(22)
+                    .fillColor($r('app.color.text_secondary'))
+                    .draggable(false)
+                }
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .bindMenu(this.artistMoreMenu(artist))
               }
               .width('100%')
-              .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-              .onClick(() => this.openArtist(artist))
+              .padding({ left: 16, right: 6, top: 8, bottom: 8 })
             }
           }, (artist: ArtistInfo) => artist.name)
         }
@@ -646,7 +823,7 @@ struct Index {
           .height(30)
           .fontSize(12)
           .backgroundColor('#1A5A7BFF')
-          .fontColor($r('app.color.accent'))
+          .fontColor(this.accentColor)
           .onClick(() => {
             this.createPlaylistDialog.open();
           })
@@ -671,30 +848,38 @@ struct Index {
           ForEach(this.playlists, (playlist: PlaylistInfo) => {
             ListItem() {
               Row({ space: 12 }) {
-                CoverImage({ path: playlist.coverPath, coverSize: 52, radius: 10 })
-                Column({ space: 3 }) {
-                  Text(playlist.name)
-                    .fontSize(15)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor($r('app.color.text_primary'))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .width('100%')
-                  Text(`${playlist.trackCount} 首歌曲 · ${Format.dateTime(playlist.updatedAt)}`)
-                    .fontSize(11)
-                    .fontColor($r('app.color.text_secondary'))
+                Row({ space: 12 }) {
+                  CoverImage({ path: playlist.coverPath, coverSize: 52, radius: 10 })
+                  Column({ space: 3 }) {
+                    Text(playlist.name)
+                      .fontSize(15)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor($r('app.color.text_primary'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                    Text(`${playlist.trackCount} 首歌曲 · ${Format.dateTime(playlist.updatedAt)}`)
+                      .fontSize(11)
+                      .fontColor($r('app.color.text_secondary'))
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
                 }
                 .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
-                Image($r('app.media.ic_chevron_right'))
-                  .width(20)
-                  .height(20)
-                  .fillColor($r('app.color.text_secondary'))
-                  .draggable(false)
+                .onClick(() => this.openPlaylist(playlist))
+
+                Stack() {
+                  Image($r('app.media.ic_more_horiz'))
+                    .width(22)
+                    .height(22)
+                    .fillColor($r('app.color.text_secondary'))
+                    .draggable(false)
+                }
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .bindMenu(this.playlistMoreMenu(playlist))
               }
               .width('100%')
-              .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-              .onClick(() => this.openPlaylist(playlist))
+              .padding({ left: 16, right: 6, top: 8, bottom: 8 })
             }
           }, (playlist: PlaylistInfo) => `${playlist.id}_${playlist.trackCount}_${playlist.updatedAt}`)
         }
@@ -722,7 +907,7 @@ struct Index {
             .height(30)
             .fontSize(12)
             .backgroundColor('#1A5A7BFF')
-            .fontColor($r('app.color.accent'))
+            .fontColor(this.accentColor)
             .onClick(() => {
               this.playTrackFrom(this.favorites, this.favorites[0]);
             })
@@ -739,6 +924,7 @@ struct Index {
                   this.playTrackFrom(this.favorites, item);
                 },
                 onPlayNext: (item: Track) => this.playNext(item),
+              onInsertAndPlay: (item: Track) => this.insertAndPlay(item),
                 onAddToQueue: (item: Track) => this.addToQueue(item),
                 onToggleFavorite: (item: Track) => {
                   this.toggleFavoriteOf(item);
@@ -758,6 +944,82 @@ struct Index {
   }
 
   @Builder
+  ratedTab() {
+    Column() {
+      Row({ space: 8 }) {
+        ForEach([5, 4, 3, 2, 1], (star: number) => {
+          Text(`${star}★`)
+            .fontSize(12)
+            .fontColor(this.ratedMin === star ? '#FFFFFFFF' : $r('app.color.text_secondary'))
+            .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+            .borderRadius(14)
+            .backgroundColor(this.ratedMin === star ? this.accentColor : '#12000000')
+            .onClick(() => {
+              this.ratedMin = star;
+              void this.loadRated();
+            })
+        }, (star: number) => `rate_${star}`)
+        Blank()
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+
+      if (this.ratedTracks.length === 0) {
+        Column() {
+          Text(`没有 ≥ ${this.ratedMin} 星的歌曲`)
+            .fontSize(14)
+            .fontColor($r('app.color.text_secondary'))
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+      } else {
+        Row() {
+          Text(`${this.ratedTracks.length} 首`)
+            .fontSize(12)
+            .fontColor($r('app.color.text_secondary'))
+          Blank()
+          Button('播放全部')
+            .height(30)
+            .fontSize(12)
+            .backgroundColor('#1A5A7BFF')
+            .fontColor(this.accentColor)
+            .onClick(() => {
+              this.playTrackFrom(this.ratedTracks, this.ratedTracks[0]);
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 0, bottom: 6 })
+
+        List() {
+          ForEach(this.ratedTracks, (track: Track) => {
+            ListItem() {
+              SongRow({
+                track: track,
+                onTap: (item: Track) => {
+                  this.playTrackFrom(this.ratedTracks, item);
+                },
+                onPlayNext: (item: Track) => this.playNext(item),
+              onInsertAndPlay: (item: Track) => this.insertAndPlay(item),
+                onAddToQueue: (item: Track) => this.addToQueue(item),
+                onToggleFavorite: (item: Track) => {
+                  this.toggleFavoriteOf(item);
+                },
+                onAddToPlaylist: (item: Track) => this.addToPlaylist(item)
+              })
+            }
+          }, (track: Track) => `rated_${track.id}_${track.rating}_${track.favorite}`)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Off)
+      }
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
   recentTab() {
     Column() {
       Row({ space: 8 }) {
@@ -766,7 +1028,7 @@ struct Index {
           .fontColor(this.recentMode === 0 ? '#FFFFFFFF' : $r('app.color.text_secondary'))
           .padding({ left: 14, right: 14, top: 5, bottom: 5 })
           .borderRadius(14)
-          .backgroundColor(this.recentMode === 0 ? $r('app.color.accent') : '#12000000')
+          .backgroundColor(this.recentMode === 0 ? this.accentColor : '#12000000')
           .onClick(() => {
             this.recentMode = 0;
           })
@@ -775,11 +1037,17 @@ struct Index {
           .fontColor(this.recentMode === 1 ? '#FFFFFFFF' : $r('app.color.text_secondary'))
           .padding({ left: 14, right: 14, top: 5, bottom: 5 })
           .borderRadius(14)
-          .backgroundColor(this.recentMode === 1 ? $r('app.color.accent') : '#12000000')
+          .backgroundColor(this.recentMode === 1 ? this.accentColor : '#12000000')
           .onClick(() => {
             this.recentMode = 1;
           })
         Blank()
+        Text('全部历史')
+          .fontSize(12)
+          .fontColor(this.accentColor)
+          .onClick(() => {
+            router.pushUrl({ url: 'pages/HistoryPage' });
+          })
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 8, bottom: 6 })
@@ -803,6 +1071,7 @@ struct Index {
                   this.playTrackFrom(this.recentMode === 0 ? this.recentPlayed : this.recentAdded, item);
                 },
                 onPlayNext: (item: Track) => this.playNext(item),
+              onInsertAndPlay: (item: Track) => this.insertAndPlay(item),
                 onAddToQueue: (item: Track) => this.addToQueue(item),
                 onToggleFavorite: (item: Track) => {
                   this.toggleFavoriteOf(item);
@@ -834,7 +1103,9 @@ struct Index {
   @Builder
   searchResults() {
     List() {
-      if (this.searchTracks.length === 0 && this.searchAlbums.length === 0 && this.searchArtists.length === 0) {
+      if (this.searchTracks.length === 0 && this.searchAlbums.length === 0 &&
+        this.searchArtists.length === 0 && this.searchPlaylists.length === 0 &&
+        this.searchLyrics.length === 0) {
         ListItem() {
           Column() {
             Text('没有找到相关内容')
@@ -857,6 +1128,7 @@ struct Index {
                 this.playTrackFrom(this.searchTracks, item);
               },
               onPlayNext: (item: Track) => this.playNext(item),
+              onInsertAndPlay: (item: Track) => this.insertAndPlay(item),
                 onAddToQueue: (item: Track) => this.addToQueue(item),
               onToggleFavorite: (item: Track) => {
                 this.toggleFavoriteOf(item);
@@ -916,6 +1188,66 @@ struct Index {
           }
         }, (artist: ArtistInfo) => `sartist_${artist.name}`)
       }
+      if (this.searchPlaylists.length > 0) {
+        ListItem() {
+          this.sectionTitle(`歌单 · ${this.searchPlaylists.length}`)
+        }
+        ForEach(this.searchPlaylists, (playlist: PlaylistInfo) => {
+          ListItem() {
+            Row({ space: 12 }) {
+              CoverImage({ path: playlist.coverPath, coverSize: 44, radius: 8 })
+              Column({ space: 2 }) {
+                Text(playlist.name)
+                  .fontSize(14)
+                  .fontColor($r('app.color.text_primary'))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+                Text(`${playlist.trackCount} 首`)
+                  .fontSize(11)
+                  .fontColor($r('app.color.text_secondary'))
+              }
+              .layoutWeight(1)
+            }
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+            .onClick(() => this.openPlaylist(playlist))
+          }
+        }, (playlist: PlaylistInfo) => `spl_${playlist.id}`)
+      }
+      if (this.searchLyrics.length > 0) {
+        ListItem() {
+          this.sectionTitle(`歌词 · ${this.searchLyrics.length}`)
+        }
+        ForEach(this.searchLyrics, (hit: LyricSearchHit) => {
+          ListItem() {
+            Row({ space: 12 }) {
+              CoverImage({ path: hit.coverPath, coverSize: 44, radius: 8 })
+              Column({ space: 2 }) {
+                Text(hit.title.length > 0 ? hit.title : '未知歌曲')
+                  .fontSize(14)
+                  .fontColor($r('app.color.text_primary'))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+                Text(hit.snippet.length > 0 ? hit.snippet :
+                  (hit.artist.length > 0 ? hit.artist : '未知艺术家'))
+                  .fontSize(11)
+                  .fontColor($r('app.color.text_secondary'))
+                  .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+              }
+              .layoutWeight(1)
+            }
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+            .onClick(() => {
+              void this.playLyricHit(hit);
+            })
+          }
+        }, (hit: LyricSearchHit) => `sly_${hit.trackId}`)
+      }
     }
     .width('100%')
     .layoutWeight(1)
@@ -928,7 +1260,7 @@ struct Index {
       snapshot: this.player,
       contentShift: this.miniPlayerShift,
       onOpen: () => {
-        // 启动页是正在播放，媒体库在其上；返回即可。
+        // 启动页是正在播放，音乐库在其上；返回即可。
         router.back();
       }
     })
@@ -984,6 +1316,11 @@ struct Index {
               this.favoritesTab()
             }
             .tabBar('收藏')
+
+            TabContent() {
+              this.ratedTab()
+            }
+            .tabBar('评分')
 
             TabContent() {
               this.recentTab()

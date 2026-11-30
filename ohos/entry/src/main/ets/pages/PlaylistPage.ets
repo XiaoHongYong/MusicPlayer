@@ -8,10 +8,12 @@ import { LibraryEvents } from '../service/LibraryEvents';
 import { SongRow } from '../components/SongRow';
 import { PlaylistNameDialog } from '../components/PlaylistNameDialog';
 import { AppIcon } from '../components/Icons';
+import { ACCENT_STORAGE_KEY, DEFAULT_ACCENT } from '../common/Theme';
 
 @Entry
 @Component
 struct PlaylistPage {
+  @StorageProp(ACCENT_STORAGE_KEY) accentColor: string = DEFAULT_ACCENT;
   @State playlistName: string = '';
   @State tracks: Track[] = [];
   @State loading: boolean = false;
@@ -74,6 +76,12 @@ struct PlaylistPage {
 
   private async removeTrack(track: Track): Promise<void> {
     await PlaylistRepository.removeTrack(this.playlistId, track.id);
+    await this.load();
+    LibraryEvents.notify();
+  }
+
+  private async moveTrack(track: Track, delta: number): Promise<void> {
+    await PlaylistRepository.moveTrack(this.playlistId, track.id, delta);
     await this.load();
     LibraryEvents.notify();
   }
@@ -171,7 +179,7 @@ struct PlaylistPage {
           .height(30)
           .fontSize(12)
           .backgroundColor('#1A5A7BFF')
-          .fontColor($r('app.color.accent'))
+          .fontColor(this.accentColor)
           .onClick(() => this.playAll())
         Stack() {
           Image($r('app.media.ic_more_horiz'))
@@ -200,15 +208,23 @@ struct PlaylistPage {
         .justifyContent(FlexAlign.Center)
       } else {
         List() {
-          ForEach(this.tracks, (track: Track) => {
+          ForEach(this.tracks, (track: Track, index: number) => {
             ListItem() {
               SongRow({
                 track: track,
                 showRemove: true,
+                showReorder: true,
+                canMoveUp: index > 0,
+                canMoveDown: index < this.tracks.length - 1,
                 onTap: (item: Track) => this.playTrack(item),
                 onPlayNext: (item: Track) => {
                   PlayerService.get().enqueueNext(item);
                   promptAction.showToast({ message: '已添加到下一首播放' });
+                },
+                onInsertAndPlay: (item: Track) => {
+                  PlayerService.get().insertAndPlay(item).catch((error: Error) => {
+                    promptAction.showToast({ message: `插播失败：${error.message}` });
+                  });
                 },
                 onAddToQueue: (item: Track) => {
                   PlayerService.get().appendToQueue(item);
@@ -223,10 +239,16 @@ struct PlaylistPage {
                 },
                 onRemove: (item: Track) => {
                   this.removeTrack(item);
+                },
+                onMoveUp: (item: Track) => {
+                  void this.moveTrack(item, -1);
+                },
+                onMoveDown: (item: Track) => {
+                  void this.moveTrack(item, 1);
                 }
               })
             }
-          }, (track: Track) => `${track.id}_${track.favorite}_${track.rating}`)
+          }, (track: Track, index: number) => `${index}_${track.id}_${track.favorite}_${track.rating}`)
         }
         .width('100%')
         .layoutWeight(1)

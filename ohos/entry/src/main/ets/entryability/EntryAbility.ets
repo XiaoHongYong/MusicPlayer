@@ -2,6 +2,8 @@ import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { AppContext } from '../common/AppContext';
+import { AppSettings } from '../common/AppSettings';
+import { DEFAULT_ACCENT, Theme } from '../common/Theme';
 import { MusicDatabase } from '../db/MusicDatabase';
 import { PlayerService } from '../service/PlayerService';
 import { SyncService } from '../sync/SyncService';
@@ -13,12 +15,14 @@ export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onCreate');
     AppContext.set(this.context);
+    Theme.seed(DEFAULT_ACCENT);
     this.bootstrap();
   }
 
   private async bootstrap(): Promise<void> {
     try {
       await MusicDatabase.ready(this.context);
+      Theme.seed(await AppSettings.accentColor());
       await PlayerService.get().init(this.context);
       // 已配对则后台自动同步（不阻塞首屏）
       void SyncService.get().bootstrapAutoSync();
@@ -47,9 +51,11 @@ export default class EntryAbility extends UIAbility {
 
   onForeground(): void {
     void SyncService.get().onForeground();
+    void PlayerService.get().onAppForegroundChanged(true);
   }
 
   onBackground(): void {
+    void PlayerService.get().onAppForegroundChanged(false);
     PlayerService.get().saveCurrentState();
   }
 }

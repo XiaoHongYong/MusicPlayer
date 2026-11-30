@@ -116,6 +116,7 @@ DROP INDEX IF EXISTS mli_music_hash;"
 #define SQL_ADD_PLAY_HISTORY "INSERT INTO play_history (song_id, played_at) VALUES (?, ?);"
 #define SQL_LAST_PLAY_HISTORY "SELECT played_at FROM play_history WHERE song_id=? ORDER BY played_at DESC LIMIT 1;"
 #define SQL_QUERY_PLAY_HISTORY_SINCE "SELECT song_id, played_at FROM play_history WHERE played_at >= ? ORDER BY played_at DESC;"
+#define SQL_QUERY_PLAY_HISTORY_RAW "SELECT id, song_id, played_at FROM play_history WHERE id > ? AND played_at >= ? ORDER BY id ASC LIMIT ?;"
 #define SQL_CLEANUP_PLAY_HISTORY "DELETE FROM play_history WHERE played_at < ?;"
 
 #define SQLITE3_BIND_TEXT(sqlstmt, strData)            \
@@ -907,6 +908,52 @@ void CMediaLibrary::cleanupPlayHistory(int keepDays) {
         return;
     }
     stmt.step();
+}
+
+VecPlayHistoryRaw CMediaLibrary::listPlayHistoryRaw(int64_t afterRowId, size_t limit, int keepDays) {
+    VecPlayHistoryRaw out;
+    if (!isOK()) {
+        return out;
+    }
+    if (limit == 0) {
+        limit = 500;
+    }
+    if (limit > 1000) {
+        limit = 1000;
+    }
+    if (keepDays <= 0) {
+        keepDays = 30;
+    }
+    time_t cutoff = time(nullptr) - (time_t)keepDays * 86400;
+    string iso = isoUtcFromTime(cutoff);
+
+    RMutexAutolock autolock(m_mutexDataAccess);
+    CSqlite3Stmt stmt;
+    if (stmt.prepare(&m_db, SQL_QUERY_PLAY_HISTORY_RAW) != ERR_OK) {
+        return out;
+    }
+    if (stmt.bindInt64(1, afterRowId) != ERR_OK) {
+        return out;
+    }
+    if (stmt.bindText(2, iso.c_str(), iso.size()) != ERR_OK) {
+        return out;
+    }
+    if (stmt.bindInt(3, (int)limit) != ERR_OK) {
+        return out;
+    }
+    out.reserve(limit);
+    while (stmt.step() == ERR_SL_OK_ROW) {
+        PlayHistoryRawRow row;
+        row.rowId = stmt.columnInt64(0);
+        row.songId = stmt.columnInt(1);
+        string playedAt = stmt.columnText(2);
+        time_t t = timeFromIsoUtc(playedAt);
+        row.playedAtMs = t > 0 ? (int64_t)t * 1000 : 0;
+        if (row.songId > 0 && row.playedAtMs > 0) {
+            out.push_back(row);
+        }
+    }
+    return out;
 }
 
 VecPlayHistoryDays CMediaLibrary::getRecentPlayHistory(int days) {
