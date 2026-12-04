@@ -40,8 +40,6 @@ interface CandidateJson {
 interface PairingStatusJson {
   server_id?: string;
   server_name?: string;
-  last_host?: string;
-  last_port?: number;
 }
 
 interface SyncSummaryJson {
@@ -208,10 +206,10 @@ class SyncServerFacade {
       };
       const text = JSON.stringify(payload);
       const path = this.uiStatePath();
-      const encoded: Uint8Array = new util.TextEncoder().encodeInto(text);
+      // writeSync 直接写字符串；encodeInto 在部分 API 上返回的不是 TypedArray。
       const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
       try {
-        fs.writeSync(file.fd, encoded);
+        fs.writeSync(file.fd, text);
       } finally {
         fs.closeSync(file);
       }
@@ -470,7 +468,7 @@ class SyncServerFacade {
     });
   }
 
-  async discover(timeoutMs: number = 3000): Promise<ServerCandidateView[]> {
+  async discover(timeoutMs: number = 8000): Promise<ServerCandidateView[]> {
     this.setProgress('prepare', '正在发现局域网电脑…', 'discovering');
     this.lastError = '';
     Logger.info(TAG, `discover begin timeoutMs=${timeoutMs} native=${this.nativeAvailable}`);
@@ -657,26 +655,12 @@ class SyncServerFacade {
     }
     try {
       try {
-        const json = lansync.pairingStatus();
-        const parsed = JSON.parse(json) as PairingStatusJson;
-        const host = `${parsed.last_host ?? ''}`;
-        const port = parsed.last_port ?? 18443;
-        if (host.length > 0) {
-          this.setProgress('prepare', `连接 ${host}:${port}…`, 'connecting');
-          // 预检加短超时，避免坏地址拖死整次同步
-          await Promise.race([
-            this.addManual(host, port),
-            this.delay(6000).then(() => {
-              throw new Error('连接电脑超时');
-            }),
-          ]);
-        } else if (this.candidates.length === 0) {
-          this.setProgress('prepare', '重新发现服务器…', 'discovering');
-          await this.discover(4000);
-        }
+        // 不使用持久化地址；每次同步前强制 browse，避免 WiFi/VPN 切换后粘旧 IP。
+        this.setProgress('prepare', '重新发现服务器…', 'discovering');
+        await this.discover(8000);
       } catch (prepErr) {
-        Logger.warn(TAG, `sync prep: ${prepErr}`);
-        // 预检失败不立刻放弃：仍尝试 syncOnce（可能靠发现缓存）
+        Logger.warn(TAG, `sync prep discover: ${prepErr}`);
+        // 发现失败不立刻放弃：Rust connect 内还会再 browse 一次
       }
 
       if (gen !== this.syncGeneration) {
@@ -690,9 +674,11 @@ class SyncServerFacade {
         this.setProgress('syncing', `正在上传本地变更 ${flushedIds.length}…`, 'syncing');
       }
       let timedOut = false;
+      // 首次快照/大曲库可能远超 10s；仅作保底，避免永远转圈。
+      const syncTimeoutMs = 120000;
       const summary = await Promise.race([
         lansync.syncOnce(),
-        this.delay(10000).then(() => {
+        this.delay(syncTimeoutMs).then(() => {
           timedOut = true;
           return '{}';
         }),
@@ -703,12 +689,12 @@ class SyncServerFacade {
       // 超时后仍读一次 lastError：Rust 侧可能已返回「连接被拒绝」但 Promise.race 先到。
       const errAfter = lansync.lastError();
       if (timedOut) {
-        Logger.warn(TAG, `syncOnce timed out after 10s lastError=${errAfter}`);
+        Logger.warn(TAG, `syncOnce timed out after ${syncTimeoutMs}ms lastError=${errAfter}`);
         if (errAfter && this.isPairingInvalidError(errAfter)) {
           return await this.handleSyncFailure(errAfter);
         }
         return await this.handleSyncFailure(
-          errAfter || '连接超时。若电脑已删除此设备，请点「解除配对」后重新加入');
+          errAfter || '同步超时。请确认电脑已开启同步，并与手机在同一局域网后重试');
       }
       const err = errAfter;
       if (err && summary === '{}') {

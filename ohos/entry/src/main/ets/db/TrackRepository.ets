@@ -327,7 +327,8 @@ export class TrackRepository {
         // 服务端标记删除 → missing；否则若仍待下载（有 sync_file_id、无本地文件）则清 missing，
         // 避免「点播时空路径被标 missing」后永远进不了下载队列。
         'missing': track.missing ? 1 :
-          (existing.filePath.length > 0 || track.syncFileId.length > 0 || existing.syncFileId.length > 0
+          (existing.filePath.length > 0 || track.filePath.length > 0 ||
+            track.syncFileId.length > 0 || existing.syncFileId.length > 0
             ? 0
             : (existing.missing ? 1 : 0))
       };
@@ -342,8 +343,8 @@ export class TrackRepository {
       predicates.equalTo('id', track.id);
       await store.update(values, predicates);
       if (track.missing) {
-        TrackRepository.tryUnlink(existing.filePath);
-        TrackRepository.tryUnlink(existing.coverPath);
+        await TrackRepository.tryUnlinkShared(existing.filePath, track.id);
+        await TrackRepository.tryUnlinkShared(existing.coverPath, track.id);
       }
       return;
     }
@@ -501,15 +502,44 @@ export class TrackRepository {
     const predicates = new relationalStore.RdbPredicates('tracks');
     predicates.equalTo('id', id);
     await store.update(values, predicates);
-    // 电脑已删曲：清理沙箱内音频与封面，避免占空间。
+    // 电脑已删曲：清理沙箱内音频与封面；若其它曲目仍引用同一路径则保留。
     if (existing !== null) {
-      TrackRepository.tryUnlink(existing.filePath);
-      TrackRepository.tryUnlink(existing.coverPath);
+      await TrackRepository.tryUnlinkShared(existing.filePath, id);
+      await TrackRepository.tryUnlinkShared(existing.coverPath, id);
     }
   }
 
-  private static tryUnlink(path: string): void {
+  /** 仅当没有其它曲目仍引用该路径时才删除文件。 */
+  private static async tryUnlinkShared(path: string, excludeId: string): Promise<void> {
     if (path.length === 0) {
+      return;
+    }
+    const store: relationalStore.RdbStore = MusicDatabase.storeOrThrow();
+    const rs: relationalStore.ResultSet = await store.querySql(
+      `SELECT COUNT(*) AS cnt FROM tracks WHERE file_path = ? AND id != ?`,
+      [path, excludeId]);
+    let refs = 0;
+    try {
+      if (rs.goToNextRow()) {
+        refs = readNumber(rs, rs.getColumnIndex('cnt'));
+      }
+    } finally {
+      rs.close();
+    }
+    if (refs > 0) {
+      return;
+    }
+    const coverRs: relationalStore.ResultSet = await store.querySql(
+      `SELECT COUNT(*) AS cnt FROM tracks WHERE cover_path = ? AND id != ?`,
+      [path, excludeId]);
+    try {
+      if (coverRs.goToNextRow()) {
+        refs = readNumber(coverRs, coverRs.getColumnIndex('cnt'));
+      }
+    } finally {
+      coverRs.close();
+    }
+    if (refs > 0) {
       return;
     }
     try {

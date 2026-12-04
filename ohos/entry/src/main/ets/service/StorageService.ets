@@ -139,23 +139,13 @@ export class StorageService {
     const result = new CleanupResult();
     const store: relationalStore.RdbStore = MusicDatabase.storeOrThrow();
 
+    // 只收集 missing id；沙箱文件留给后续孤儿扫描，避免多曲共享同一路径时误删。
     const missingRs: relationalStore.ResultSet = await store.querySql(
-      "SELECT id, file_path, cover_path FROM tracks WHERE missing = 1", []);
+      'SELECT id FROM tracks WHERE missing = 1', []);
     const missingIds: string[] = [];
     try {
       while (missingRs.goToNextRow()) {
-        const id: string = missingRs.getString(missingRs.getColumnIndex('id'));
-        const filePath: string = missingRs.isColumnNull(missingRs.getColumnIndex('file_path')) ?
-          '' : missingRs.getString(missingRs.getColumnIndex('file_path'));
-        const coverPath: string = missingRs.isColumnNull(missingRs.getColumnIndex('cover_path')) ?
-          '' : missingRs.getString(missingRs.getColumnIndex('cover_path'));
-        missingIds.push(id);
-        if (StorageService.tryUnlink(filePath)) {
-          result.filesRemoved++;
-        }
-        if (StorageService.tryUnlink(coverPath)) {
-          result.filesRemoved++;
-        }
+        missingIds.push(missingRs.getString(missingRs.getColumnIndex('id')));
       }
     } finally {
       missingRs.close();

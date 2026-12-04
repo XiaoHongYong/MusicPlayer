@@ -26,6 +26,7 @@ function push() {
 push LyricServer
 push third-parties
 push TinyJS
+push lan-sync-protocol
 push .
 
 echo "== Push all successfully =="

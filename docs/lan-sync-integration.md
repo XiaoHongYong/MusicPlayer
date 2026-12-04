@@ -67,8 +67,9 @@ flowchart TB
 | `music_ratings` | 双向 | 评分 |
 | `music_play_history` | 双向 | 播放记录 |
 | `music_lyrics` | 双向 | 歌词文本与匹配关系 |
+| `music_covers` | 手机 → 电脑 | 在线下载封面（Base64）；桌面无外置封面时旁路落盘 |
 
-音频本体不进 Change payload，走 File Transfer（`file_id` → 分块 AES-GCM）。
+音频本体不进 Change payload，走 File Transfer（`file_id` → 分块 AES-GCM）。封面电脑→手机仍走 `cover_file_id` File Transfer。
 
 ## 构建
 
@@ -126,6 +127,8 @@ NAPI 模块 `lansync` 封装 FFI；ArkTS `SyncService` 驱动 `SyncPage`。
 | `file_size` `added_at` `rating` `play_count` `deleted` | 元数据；`rating` 已归一到 0–5 |
 | `file_id` | 音频传输键：优先 `media:{Media::ID}`；兼容旧的 `path:…` / `musicHash` |
 | `cover_file_id` | 可选；目录级外置封面键 `cover:{Media::ID}`（仅桌面扫到同目录封面图时导出） |
+
+音频内容 `sha256` 不进快照、也不入库：客户端请求传文件时由 `file_stat` / `prepare` 再算。鸿蒙按 `files/by-sha/{sha256}` 落盘；若该路径已存在则 `file_begin` 跳过传输。
 
 ### `music_playlists` payload v1
 
@@ -187,14 +190,28 @@ NAPI 模块 `lansync` 封装 FFI；ArkTS `SyncService` 驱动 `SyncPage`。
 | `offset_ms` | MVP 固定 0 |
 | `deleted` | 清除歌词 |
 
+### `music_covers` payload v1
+
+`entity_id`：曲目 `Media::ID` 十进制。图片写入 collection（Base64，不走 File Transfer）；原始字节上限 512 KiB。仅手机→电脑；桌面不导出该 collection 快照。
+
+| payload 字段 | 说明 |
+| --- | --- |
+| `track_id` | 曲目 id |
+| `content_b64` | 图片 Base64 |
+| `ext` | `.jpg` / `.png` / `.gif` / `.bmp` |
+| `source` | 如 `online` |
+| `deleted` | 预留；桌面暂不因删除而抹掉外置封面 |
+
+桌面 apply：歌曲目录尚无外置封面时，写到 `{歌名}{ext}`；已有外置封面则跳过（仍计 applied）。
+
 ## 鸿蒙集成点
 
 1. 侧滑菜单「同步」→ `SyncPage`：状态、进度、后台自动同步；未配对引导「加入」。
 2. `JoinPage`：发现、手动连接（IP:端口）、验证码配对；成功后自动同步并回同步中心。
 3. `SyncService`：发现/配对/会话/启动与回前台自动同步；`setApplyHandler` 把快照落到曲库；同步流程中始终拉取全部待下载音频（失败/未完成项下次自动或「立即同步」继续）。
 4. `SyncApplyService`：写入曲目、歌单、评分、收藏、播放历史、歌词（用户本地/在线歌词不被同步覆盖）。
-5. `SyncFileService`：元数据同步后先按 `sync_cover_file_id` 拉目录封面（`cover:` → `.jpg`），再按 `sync_file_id` 拉音频；下载后按 payload `sha256` 校验（失败删坏文件并待重试）；无目录封面时音频落盘后尝试内嵌图抽取；电脑删曲后鸿蒙 `setMissing` 清理沙箱音频与封面。不提供按专辑/歌单勾选下载。
-6. `SyncOutboxService`：手机收藏/评分/歌单（含新建）/成员与改名删除/播放历史/用户歌词与偏移写入 SQLite outbox；`syncOnce` 前经 `lansync_client_enqueue_changes` 刷入 Rust MemoryOutbox 并 push。桌面 `cbApplyChanges` 落地评分、收藏（≥4 星映射）、歌单改名/删/成员与排序、手机新建歌单 `Merged`（回传 `assigned_id`）、播放历史、旁路 `.lrc` 歌词与偏移。
+5. `SyncFileService`：元数据同步后先按 `sync_cover_file_id` 拉目录封面（`cover:` → `.jpg`），再按 `sync_file_id` 拉音频；`prepare` 算出 sha256 后若 `files/by-sha/{sha}` 已存在则跳过分块；新下载按 sha256 校验（失败删坏文件并待重试）并落盘到 by-sha；无目录封面时音频落盘后尝试内嵌图抽取；电脑删曲后鸿蒙 `setMissing` 清理沙箱音频与封面（多曲共享同一路径时按引用计数保留）。不提供按专辑/歌单勾选下载。
+6. `SyncOutboxService`：手机收藏/评分/歌单（含新建）/成员与改名删除/播放历史/用户歌词与偏移/在线下载封面写入 SQLite outbox；`syncOnce` 前经 `lansync_client_enqueue_changes` 刷入 Rust MemoryOutbox 并 push。桌面 `cbApplyChanges` 落地评分、收藏（≥4 星映射）、歌单改名/删/成员与排序、手机新建歌单 `Merged`（回传 `assigned_id`）、播放历史、旁路 `.lrc` 歌词与偏移、旁路封面图。
 
 ## 状态
 
@@ -202,6 +219,6 @@ NAPI 模块 `lansync` 封装 FFI；ArkTS `SyncService` 驱动 `SyncPage`。
 | --- | --- |
 | 协议核心 crate | 已有 |
 | runtime + FFI | 已接入主仓；含 download_file / enqueue_changes |
-| 桌面 C++ 包装与 CMake | 可启停；快照 + FileProvider（含 `cover:`）；apply 已接评分/收藏/歌单/历史/歌词 |
-| 完整媒体库 Provider | 电脑→手机主路径已接齐；手机→电脑收藏/评分/歌单（含新建 id 融合）/历史/用户歌词与偏移已接 |
-| 鸿蒙 NAPI + SyncPage | UI + 自动同步 + 全量落库 + 封面/音频下载（SHA）+ 删曲清盘 + outbox 回写 |
+| 桌面 C++ 包装与 CMake | 可启停；快照 + FileProvider（含 `cover:`）；apply 已接评分/收藏/歌单/历史/歌词/封面 |
+| 完整媒体库 Provider | 电脑→手机主路径已接齐；手机→电脑收藏/评分/歌单（含新建 id 融合）/历史/用户歌词与偏移/在线封面已接 |
+| 鸿蒙 NAPI + SyncPage | UI + 自动同步 + 全量落库 + 封面/音频下载（SHA）+ 删曲清盘 + outbox 回写（含封面） |

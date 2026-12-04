@@ -41,5 +41,6 @@ pull
 pull_or_clone git@gitee.com:xiaohongyong/LyricServer.git LyricServer
 pull_or_clone git@gitee.com:xiaohongyong/music-player-third-parties.git third-parties
 pull_or_clone git@gitee.com:xiaohongyong/TinyJS.git TinyJS
+pull_or_clone git@gitee.com:xiaohongyong/lan-sync-protocol.git lan-sync-protocol
 
 echo "== update successfully =="

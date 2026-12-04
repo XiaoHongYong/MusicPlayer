@@ -15,6 +15,8 @@ interface DownloadSummary {
   path?: string;
   size?: number;
   sha256?: string;
+  /** prepare 后发现本地已有相同 sha256，跳过了分块传输。 */
+  reused?: boolean;
 }
 
 export class FileDownloadResult {
@@ -128,7 +130,12 @@ export class SyncFileService {
         if (path.length === 0) {
           throw new Error(`empty path json=${summaryJson}`);
         }
-        await SyncFileService.verifySha256(path, `${summary.sha256 ?? ''}`);
+        const sha = `${summary.sha256 ?? ''}`.trim().toLowerCase();
+        const reused = summary.reused === true;
+        // 复用路径已在原生侧校验存在；新下载仍做 sha256 校验。
+        if (!reused) {
+          await SyncFileService.verifySha256(path, sha);
+        }
         if (kind === 'cover') {
           await TrackRepository.setCoverPath(track.id, path);
         } else {
@@ -140,7 +147,8 @@ export class SyncFileService {
         }
         batch.ok += 1;
         done += 1;
-        Logger.info(TAG, `${kind} download ok id=${fileId} path=${path}`);
+        Logger.info(TAG,
+          `${kind} ${reused ? 'reuse' : 'download'} ok id=${fileId} path=${path}`);
       } catch (e) {
         const msg = `${e}`;
         Logger.warn(TAG, `${kind} download fail id=${fileId} title=${track.title}: ${msg}`);

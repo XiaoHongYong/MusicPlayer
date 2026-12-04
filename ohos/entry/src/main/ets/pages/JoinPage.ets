@@ -74,7 +74,8 @@ struct JoinPage {
   private async onDiscover(): Promise<void> {
     this.discovering = true;
     this.statusText = '正在发现局域网电脑…';
-    const list = await this.sync.discover(4000);
+    // 鸿蒙 mdnsmanager 偏被动收宣告；桌面周期宣告间隔约 1.5s，给足窗口。
+    const list = await this.sync.discover(8000);
     this.candidates = list;
     this.discovering = false;
     if (list.length > 0 && this.selectedServerId.length === 0) {

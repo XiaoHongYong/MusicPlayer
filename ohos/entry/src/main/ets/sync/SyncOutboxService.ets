@@ -1,10 +1,13 @@
 import { Logger } from '../common/Logger';
 import { MusicDatabase } from '../db/MusicDatabase';
 import { relationalStore } from '@kit.ArkData';
+import { util } from '@kit.ArkTS';
 import lansync from 'liblansync.so';
 
 const TAG = 'SyncOutboxService';
 const MAX_LYRICS_BYTES = 256 * 1024;
+/** 封面原始字节上限（Base64 约 ×4/3）；过大不入队，避免撑爆 Change payload。 */
+const MAX_COVER_BYTES = 512 * 1024;
 
 export class OutboxEntry {
   operationId: string = '';
@@ -19,6 +22,7 @@ export class OutboxEntry {
  * 手机→电脑待推送变更（SQLite 持久化）。
  * syncOnce 前 flush 进 Rust MemoryOutbox；成功后删除已刷条目。
  * 仅桌面同步下来的十进制 id 可回写；手机本地 playlist_* 不入队。
+ * 支持：收藏/评分/歌单/历史/用户歌词与偏移/在线下载封面。
  */
 export class SyncOutboxService {
   static isDesktopId(id: string): boolean {
@@ -202,6 +206,34 @@ export class SyncOutboxService {
       return;
     }
     await SyncOutboxService.replaceEntity('music_lyrics', trackId, 'delete', '');
+  }
+
+  /**
+   * 手机在线下载的封面回传桌面（旁路图，不写内嵌）。
+   * @param ext 含点后缀，如 `.jpg`；非法时按 `.jpg`。
+   */
+  static async enqueueCoverUpsert(trackId: string, bytes: Uint8Array, ext: string): Promise<void> {
+    if (!SyncOutboxService.isDesktopId(trackId)) {
+      return;
+    }
+    if (bytes.length === 0 || bytes.length > MAX_COVER_BYTES) {
+      Logger.warn(TAG,
+        `skip cover upsert track=${trackId} size=${bytes.length} (max=${MAX_COVER_BYTES})`);
+      return;
+    }
+    let safeExt = '.jpg';
+    if (ext === '.jpg' || ext === '.jpeg' || ext === '.png' || ext === '.gif' || ext === '.bmp') {
+      safeExt = ext === '.jpeg' ? '.jpg' : ext;
+    }
+    const helper = new util.Base64Helper();
+    const contentB64: string = helper.encodeToStringSync(bytes);
+    if (contentB64.length === 0) {
+      return;
+    }
+    const payload =
+      `{"track_id":"${trackId}","content_b64":"${contentB64}",` +
+        `"ext":"${safeExt}","source":"online","deleted":false}`;
+    await SyncOutboxService.replaceEntity('music_covers', trackId, 'upsert', payload);
   }
 
   static async listPending(limit: number = 200): Promise<OutboxEntry[]> {

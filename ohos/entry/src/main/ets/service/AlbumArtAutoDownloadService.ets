@@ -18,6 +18,7 @@ import { CoverEvents } from './CoverEvents';
 import { CoverService } from './CoverService';
 import { ImportService } from './ImportService';
 import { LibraryEvents } from './LibraryEvents';
+import { SyncOutboxService } from '../sync/SyncOutboxService';
 
 const TAG = 'AlbumArtAutoDownload';
 const TASK_INTERVAL_MS: number = 5000;
@@ -29,7 +30,7 @@ class AlbumArtTask {
 
 /**
  * 切歌后若无封面，后台搜索并下载；协议与桌面一致（MusicBrainz → 国内源）。
- * 落盘到 covers/{trackId}.jpg 并写 cover_path。
+ * 落盘到 covers/{trackId}.jpg 并写 cover_path；在线下载成功后入 sync outbox 回传桌面。
  */
 export class AlbumArtAutoDownloadService {
   private static queue: AlbumArtTask[] = [];
@@ -165,6 +166,7 @@ export class AlbumArtAutoDownloadService {
             continue;
           }
           await TrackRepository.setCoverPath(task.trackId, saved);
+          await SyncOutboxService.enqueueCoverUpsert(task.trackId, image.bytes, image.ext);
           CoverEvents.notify(task.trackId);
           LibraryEvents.notify();
           Logger.info(TAG,

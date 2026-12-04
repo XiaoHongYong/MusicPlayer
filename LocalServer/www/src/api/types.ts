@@ -32,8 +32,6 @@ export interface SyncLastResult {
 export interface SyncPairingStatus {
   server_id?: string;
   server_name?: string;
-  last_host?: string;
-  last_port?: number;
 }
 
 export interface SyncStatus {

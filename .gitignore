@@ -58,3 +58,4 @@ LocalServer/www/src/i18n/messages.generated.ts
 build-ut
 ohos/entry/oh_modules/liblansync.so
 lan-sync-protocol
+commit.sh

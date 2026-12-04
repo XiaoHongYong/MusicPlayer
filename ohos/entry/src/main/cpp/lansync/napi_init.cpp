@@ -207,6 +207,28 @@ struct FileClientState {
 
 FileClientState *g_fileState = nullptr;
 
+std::string toLowerHex(std::string s) {
+    for (char &c : s) {
+        if (c >= 'A' && c <= 'F') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    return s;
+}
+
+bool pathExists(const std::string &path) {
+    if (path.empty()) {
+        return false;
+    }
+    struct stat st {};
+    return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+/** 内容寻址路径：files/by-sha/{sha256}.audio|.jpg；不依赖数据库存 hash。 */
+std::string byShaPath(const std::string &filesRoot, const std::string &sha, const char *ext) {
+    return filesRoot + "by-sha/" + sha + ext;
+}
+
 std::string safeFileIdName(const std::string &id) {
     std::string out;
     out.reserve(id.size());
@@ -292,11 +314,28 @@ int cbFileBegin(void *userdata, const char *meta_json) {
         OH_LOG_ERROR(LOG_APP, "file_begin failed: empty file_id in meta");
         return -1;
     }
-    ensureDir(st->filesRoot);
-    std::string name = safeFileIdName(fileId);
-    // cover:{id} 落盘为 .jpg，供 UI 直接当封面路径；音频仍用 .audio。
+    // cover:{id} → .jpg；音频 → .audio。有 sha256 时按内容寻址落盘，便于复用。
     const char *ext = (fileId.size() >= 6 && fileId.compare(0, 6, "cover:") == 0) ? ".jpg" : ".audio";
-    std::string finalPath = st->filesRoot + name + ext;
+    std::string sha = toLowerHex(jsonExtractString(meta_json, "sha256"));
+    // prepare 已算 sha256：本地 by-sha 已有则复用，返回 1 跳过分块传输。
+    if (!sha.empty()) {
+        std::string existing = byShaPath(st->filesRoot, sha, ext);
+        if (pathExists(existing)) {
+            std::lock_guard<std::mutex> lock(st->mu);
+            st->lastCompletedPath = existing;
+            OH_LOG_INFO(LOG_APP, "file_begin reuse sha=%{public}s path=%{public}s id=%{public}s",
+                        sha.c_str(), existing.c_str(), fileId.c_str());
+            return 1;
+        }
+    }
+    ensureDir(st->filesRoot);
+    std::string finalPath;
+    if (!sha.empty()) {
+        ensureDir(st->filesRoot + "by-sha");
+        finalPath = byShaPath(st->filesRoot, sha, ext);
+    } else {
+        finalPath = st->filesRoot + safeFileIdName(fileId) + ext;
+    }
     std::string tmpPath = finalPath + ".part";
     FILE *fp = std::fopen(tmpPath.c_str(), "wb+");
     if (!fp) {
@@ -351,7 +390,7 @@ int cbFileWriteChunk(void *userdata, const char *file_id, uint32_t chunk_index, 
     return 0;
 }
 
-int cbFileComplete(void *userdata, const char *file_id, const char * /*sha256_hex*/) {
+int cbFileComplete(void *userdata, const char *file_id, const char *sha256_hex) {
     auto *st = static_cast<FileClientState *>(userdata);
     if (!st || !file_id) {
         return -1;
@@ -379,6 +418,7 @@ int cbFileComplete(void *userdata, const char *file_id, const char * /*sha256_he
         std::lock_guard<std::mutex> lock(st->mu);
         st->lastCompletedPath = finalPath;
     }
+    (void)sha256_hex;
     OH_LOG_INFO(LOG_APP, "file_complete path=%{public}s", finalPath.c_str());
     return 0;
 }

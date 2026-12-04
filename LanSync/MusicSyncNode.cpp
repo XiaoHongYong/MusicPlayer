@@ -2,6 +2,7 @@
 
 #include "lan_sync.h"
 #include "../Utils/Utils.h"
+#include "../TinyJS/utils/base64.h"
 #include "../MPlayer/MediaLibrary.h"
 #include "../MPlayer/Playlist.h"
 #include "../Utils/rapidjson.h"
@@ -23,7 +24,7 @@
 /**
  * 桌面 ContentProvider：从 CMediaLibrary 导出
  * music_tracks / playlists / playlist_tracks / ratings / favorites /
- * play_history / lyrics 快照。
+ * play_history / lyrics 快照；apply 另接收手机推送的 lyrics / covers。
  * payload v1 字段见 docs/lan-sync-integration.md。
  */
 
@@ -202,6 +203,7 @@ void writeTrackEntity(RapidjsonWriter &w, const MediaPtr &m) {
     w.Key("deleted");
     w.Bool(m->isFileDeleted);
     // 优先用短且稳定的 media:{id}，避免 path: 超长/编码问题导致 file_stat 对不上。
+    // 内容 sha256 不在快照里算：等客户端请求传文件时由 file_stat/prepare 再算。
     std::string fileId = std::string("media:") + std::to_string(m->ID);
     writeEscaped(w, "file_id", fileId);
     std::string coverPath = resolveExternalAlbumArtPath(m);
@@ -1492,6 +1494,99 @@ bool applyIncomingLyrics(CMediaLibrary *lib, const rapidjson::Value &ch, const c
     return true;
 }
 
+constexpr size_t kMaxCoverContentBytes = 512ull * 1024ull;
+
+std::string normalizeCoverExt(const std::string &ext) {
+    if (ext == ".png" || ext == ".gif" || ext == ".bmp" || ext == ".jpg" || ext == ".jpeg") {
+        return ext == ".jpeg" ? ".jpg" : ext;
+    }
+    return ".jpg";
+}
+
+/**
+ * 手机在线下载封面 → 旁路图写到歌曲同目录（已有外置封面则不覆盖）。
+ * 不写内嵌图；成功后下次快照会带 cover_file_id。
+ */
+bool applyIncomingCover(CMediaLibrary *lib, const rapidjson::Value &ch, const char *operationId,
+                        RapidjsonWriter &w) {
+    if (!lib || !operationId) {
+        return false;
+    }
+    auto eidIt = ch.FindMember("entity_id");
+    if (eidIt == ch.MemberEnd() || !eidIt->value.IsString()) {
+        writeRejectedResult(w, operationId, "bad_entity", "missing entity_id");
+        return false;
+    }
+    int mediaId = 0;
+    try {
+        mediaId = std::stoi(eidIt->value.GetString());
+    } catch (...) {
+        writeRejectedResult(w, operationId, "bad_entity", "entity_id not numeric");
+        return false;
+    }
+    MediaPtr media = lib->getMediaByID(mediaId);
+    if (!media) {
+        writeRejectedResult(w, operationId, "not_found", "media not found");
+        return false;
+    }
+    if (changeIsDelete(ch)) {
+        // 删除外置封面风险高，暂不支持手机侧删除桌面封面。
+        writeAppliedResult(w, operationId);
+        return true;
+    }
+    if (!resolveExternalAlbumArtPath(media).empty()) {
+        writeAppliedResult(w, operationId);
+        return true;
+    }
+    std::string contentB64;
+    std::string ext = ".jpg";
+    auto payloadIt = ch.FindMember("payload");
+    if (payloadIt != ch.MemberEnd() && payloadIt->value.IsObject()) {
+        auto bIt = payloadIt->value.FindMember("content_b64");
+        if (bIt != payloadIt->value.MemberEnd() && bIt->value.IsString()) {
+            contentB64 = bIt->value.GetString();
+        }
+        auto eIt = payloadIt->value.FindMember("ext");
+        if (eIt != payloadIt->value.MemberEnd() && eIt->value.IsString()) {
+            ext = normalizeCoverExt(eIt->value.GetString());
+        }
+    }
+    if (contentB64.empty()) {
+        writeRejectedResult(w, operationId, "bad_payload", "empty cover content");
+        return false;
+    }
+    std::string imageData;
+    if (!base64Decode(contentB64.c_str(), contentB64.size(), imageData) || imageData.empty()) {
+        writeRejectedResult(w, operationId, "bad_payload", "invalid base64 cover");
+        return false;
+    }
+    if (imageData.size() > kMaxCoverContentBytes) {
+        writeRejectedResult(w, operationId, "too_large", "cover exceeds 512KiB");
+        return false;
+    }
+    if (media->url.empty() || !isFileExist(media->url.c_str())) {
+        writeRejectedResult(w, operationId, "no_path", "media file missing");
+        return false;
+    }
+    std::string dir = fileGetPath(media->url.c_str());
+    if (dir.empty() || !isDirExist(dir.c_str())) {
+        writeRejectedResult(w, operationId, "no_path", "media directory missing");
+        return false;
+    }
+    std::string title = fileGetTitle(media->url.c_str());
+    if (title.empty()) {
+        title = std::to_string(media->ID);
+    }
+    title = fileNameFilterInvalidChars(title.c_str());
+    std::string path = dir + title + ext;
+    if (!writeFile(path.c_str(), imageData.data(), imageData.size())) {
+        writeRejectedResult(w, operationId, "io_error", "write cover failed");
+        return false;
+    }
+    writeAppliedResult(w, operationId);
+    return true;
+}
+
 int cbApplyChanges(void *userdata, const char *changes_json, const char * /*context_json*/,
                    char **out_json) {
     auto *lib = static_cast<CMediaLibrary *>(userdata);
@@ -1526,6 +1621,8 @@ int cbApplyChanges(void *userdata, const char *changes_json, const char * /*cont
                 applyIncomingPlayHistory(lib, ch, opId, w);
             } else if (std::strcmp(collection, "music_lyrics") == 0) {
                 applyIncomingLyrics(lib, ch, opId, w);
+            } else if (std::strcmp(collection, "music_covers") == 0) {
+                applyIncomingCover(lib, ch, opId, w);
             } else {
                 writeRejectedResult(w, opId, "unsupported", "collection not writable");
             }

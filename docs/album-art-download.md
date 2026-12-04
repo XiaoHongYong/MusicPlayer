@@ -63,7 +63,7 @@
 
 | 文件 | 作用 |
 |---|---|
-| `ohos/.../service/AlbumArtAutoDownloadService.ets` | 切歌入队、内嵌抽取优先、5s 限速、落盘、通知 |
+| `ohos/.../service/AlbumArtAutoDownloadService.ets` | 切歌入队、内嵌抽取优先、5s 限速、落盘、入 sync outbox 回传桌面、通知 |
 | `ohos/.../service/albumart/*` | 候选提取、HTTP、MusicBrainz、国内源 |
 | `ohos/.../db/AlbumArtSearchHistoryRepository.ets` | 30 天搜索历史 |
 | `ohos/.../common/AppSettings.ets` | `albumArtAutoDownload` / `albumArtSource` |
