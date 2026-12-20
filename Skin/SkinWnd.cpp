@@ -957,6 +957,30 @@ bool CSkinWnd::updateSkinProperty() {
     return true;
 }
 
+#ifndef _WIN32
+bool CSkinWnd::invalidateRect(const CRect *lpRect, bool bErase) {
+    // 与 Win32 一样：批量更新期间只记脏。mac GPU 是 layer-hosting，
+    // 若在窗口尚未显示时就提交，bgfx 会画到离屏 dummy drawable，窗口一直透明。
+    if (m_nInRedrawUpdate > 0) {
+        m_needRedraw = true;
+        return false;
+    }
+
+    if (!isVisible() || isIconic()) {
+        m_needRedraw = true;
+        return false;
+    }
+
+    return Window::invalidateRect(lpRect, bErase);
+}
+#endif // #ifndef _WIN32
+
+void CSkinWnd::discardMemUpdateCache() {
+#ifndef _WIN32
+    m_rcMemUpdate.top = m_rcMemUpdate.bottom = 0;
+#endif
+}
+
 void CSkinWnd::onPaint(CRawGraph *canvas, CRect *rcClip) {
     if (isIconic() || m_bOnDestroy) {
         return;
@@ -965,8 +989,10 @@ void CSkinWnd::onPaint(CRawGraph *canvas, CRect *rcClip) {
     bool bRedraw = true;
 #ifndef _WIN32
     if (m_rcMemUpdate.top != m_rcMemUpdate.bottom) {
+        const CRect rcMem = m_rcMemUpdate;
         m_rcMemUpdate.top = m_rcMemUpdate.bottom = 0;
-        if (m_rcMemUpdate == *rcClip) {
+        // CPU 背板已有像素时可只 blit；GPU RT / 新画布是空的，跳过重绘会画错或整窗透明。
+        if (rcMem == *rcClip && canvas && !canvas->isGpuCanvas()) {
             bRedraw = false;
         }
     }
@@ -1059,6 +1085,7 @@ void CSkinWnd::leaveInDrawUpdate() {
     assert(m_nInRedrawUpdate >= 0);
     if (m_nInRedrawUpdate == 0) {
         if (m_needRedraw) {
+            m_needRedraw = false;
             invalidateRect();
         }
     }

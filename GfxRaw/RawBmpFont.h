@@ -66,6 +66,13 @@ public:
 
     void setShadowMode(ShadowMode shadowMode);
 
+    OverlayMode getOverlayMode() const { return m_overlayMode; }
+    const RawImageDataPtr &getPattern1() const { return m_imgPattern1; }
+    const RawImageDataPtr &getPattern2() const { return m_imgPattern2; }
+    int getPatternAlpha1() const { return m_nAlphaPattern1; }
+    int getPatternAlpha2() const { return m_nAlphaPattern2; }
+    const CColor &getPatternColor2() const { return m_clrPattern2; }
+
 protected:
     inline void getDrawTextExPosition(cstr_t text, size_t len, const CRect &rcPos, uint32_t uFormat, float &x, float &y, float &width, float &xLeftClipOffset);
 

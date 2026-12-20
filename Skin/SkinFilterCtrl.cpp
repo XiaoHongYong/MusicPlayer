@@ -1,5 +1,6 @@
 ﻿#include "Skin.h"
 #include "SkinFilterCtrl.h"
+#include <cmath>
 
 
 UIOBJECT_CLASS_NAME_IMP(CSkinFilterCtrl, "FilterCtrl");
@@ -47,6 +48,16 @@ void CSkinFilterCtrl::draw(CRawGraph *canvas) {
     canvas->getClipBoundBox(rcClip);
     rcClip.intersect(rcClip, m_rcObj);
     if (rcClip.empty() || m_rcObj.height() == 0) {
+        return;
+    }
+
+    if (canvas->isGpuCanvas()) {
+        const float sf = canvas->getScaleFactor();
+        canvas->gpuFilterReflect(
+            (int)lround(rcClip.left * sf), (int)lround(rcClip.top * sf),
+            (int)lround(rcClip.right * sf), (int)lround(rcClip.bottom * sf),
+            (int)lround(m_rcObj.top * sf), (int)lround(m_rcObj.height() * sf),
+            m_fStartPercent);
         return;
     }
 

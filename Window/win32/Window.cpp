@@ -1212,6 +1212,8 @@ void Window::setGlassEffect(bool bGlassEffect, cstr_t szMaterial) {
 }
 
 bool Window::updateLayeredWindowUsingMemGraph(CRawGraph *canvas) {
+    // GPU 画布的像素在显存里，UpdateLayeredWindow 读 DIB 前先回读。
+    canvas->getRawBuff();
     HDC hdc = GetDC(m_hWnd);
     HDC hdcSrc = canvas->getHandle();
 

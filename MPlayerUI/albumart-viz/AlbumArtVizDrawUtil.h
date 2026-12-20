@@ -66,6 +66,18 @@ inline void blitCircularAlbumArt(CRawGraph *canvas, const CSFImage *art, float s
     const int iy = (int)std::lround(cy - artHalf);
     const int isize = (int)std::lround(artHalf * 2.f);
 
+    // GPU 直接旋转贴图，避免每帧 CPU 旋转生成临时图。
+    if (canvas->isGpuCanvas()) {
+        CSFImage *img = const_cast<CSFImage *>(art);
+        const RawImageDataPtr &raw = img->getRawImageData(scaleFactor);
+        if (raw) {
+            canvas->stretchBltImage(ix, iy, isize, isize, raw.get(),
+                (float)img->m_x, (float)img->m_y, (float)img->m_cx, (float)img->m_cy,
+                BPM_BLEND, canvas->getOpacityPainting(), artSpinRad);
+            return;
+        }
+    }
+
     const CSFImage *drawImg = art;
     CSFImage rotatedImg;
     if (std::fabs(artSpinRad) > 1e-4f) {
@@ -88,6 +100,16 @@ inline void fillAlbumArtPlaceholder(CRawGraph *canvas, const AlbumArtVizContext 
                                     float cy, float artHalf, float paletteT, float artSpinRad) {
     CColor disc = paletteColor(ctx, paletteT, 210);
     const int segs = 40;
+    if (canvas->isGpuCanvas()) {
+        float xy[80];
+        for (int i = 0; i < segs; ++i) {
+            const float a = artSpinRad + (float)(2.0 * M_PI * i / segs);
+            xy[i * 2] = cx + std::cos(a) * artHalf;
+            xy[i * 2 + 1] = cy + std::sin(a) * artHalf;
+        }
+        canvas->fillConvexLogical(xy, segs, disc);
+        return;
+    }
     VecPoints poly;
     poly.reserve(segs);
     for (int i = 0; i < segs; ++i) {
@@ -159,6 +181,17 @@ inline void strokeCircle(CRawGraph *canvas, CRawPen &pen, float cx, float cy, fl
 inline void fillSoftDisc(CRawGraph *canvas, float cx, float cy, float r, const CColor &clr,
                          int segs = 48) {
     if (!canvas || r <= 0.5f) {
+        return;
+    }
+    if (canvas->isGpuCanvas()) {
+        const int n = std::max(8, std::min(segs, 64));
+        float xy[128];
+        for (int i = 0; i < n; ++i) {
+            const float a = (float)(2.0 * M_PI * i / n);
+            xy[i * 2] = cx + std::cos(a) * r;
+            xy[i * 2 + 1] = cy + std::sin(a) * r;
+        }
+        canvas->fillConvexLogical(xy, n, clr);
         return;
     }
     VecPoints poly;

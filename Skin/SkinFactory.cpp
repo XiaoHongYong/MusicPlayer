@@ -16,6 +16,8 @@
 #include "SkinRateCtrl.h"
 #include "SkinPicText.h"
 #include "SkinTreeCtrl.h"
+#include "../GfxGpu/GpuRender.h"
+#include "../GfxGpu/GpuNative.h"
 
 
 #define _SZ_SKINWND         "skinwnd"
@@ -1003,7 +1005,10 @@ void CSkinFactory::close(bool bQuit) {
             pSkin->closeSkin();
         }
     }
-    if (listSkinWnds.size() > 0 && getSkinName()[0]) {
+    // 启动时 openSkin→close() 窗口列表为空，不能把上次记录清掉。
+    // 退出时若用户先关副窗再关主窗，列表已空，仍要把 LatestOpened 写成空，
+    // 否则下次启动会把已关闭的 PlaylistWnd 再打开。
+    if (getSkinName()[0] && (bQuit || listSkinWnds.size() > 0)) {
         g_profile.writeString(getSkinName(), "LatestOpenedSkinWnds", strOpenedSkinWnds.c_str());
     }
 
@@ -1097,6 +1102,24 @@ int CSkinFactory::createSkinWnd(SkinWndStartupInfo &skinWndStartupInfo) {
     return nRet;
 }
 
+void CSkinFactory::saveLatestOpenedSkinWnds() {
+    if (!getSkinName()[0]) {
+        return;
+    }
+
+    string strOpenedSkinWnds;
+    for (CSkinWnd *pSkin : m_listSkinWnds) {
+        if (!pSkin || pSkin->isMainAppWnd()) {
+            continue;
+        }
+        if (!strOpenedSkinWnds.empty()) {
+            strOpenedSkinWnds += ",";
+        }
+        strOpenedSkinWnds += pSkin->getSkinWndName();
+    }
+    g_profile.writeString(getSkinName(), "LatestOpenedSkinWnds", strOpenedSkinWnds.c_str());
+}
+
 void CSkinFactory::onSkinWndCreate(CSkinWnd *pSkinWnd) {
 #ifdef DEBUG
     for (auto it = m_listSkinWnds.begin(); it != m_listSkinWnds.end(); ++it) {
@@ -1106,6 +1129,11 @@ void CSkinFactory::onSkinWndCreate(CSkinWnd *pSkinWnd) {
 #endif
 
     m_listSkinWnds.push_back(pSkinWnd);
+
+    // 副窗打开后立刻记下，避免随后关主窗退出时列表已空而漏写
+    if (pSkinWnd && !pSkinWnd->isMainAppWnd() && !m_bClosingForQuit) {
+        saveLatestOpenedSkinWnds();
+    }
 }
 
 void CSkinFactory::onSkinWndDestory(CSkinWnd *pSkinWnd) {
@@ -1115,6 +1143,10 @@ void CSkinFactory::onSkinWndDestory(CSkinWnd *pSkinWnd) {
         if (pSkin == pSkinWnd) {
             m_listSkinWnds.erase(it);
             refreshAllMergedEdges();
+            // 副窗关闭后立刻更新，关主窗退出时即使列表已空也不会恢复已关窗口
+            if (pSkinWnd && !pSkinWnd->isMainAppWnd() && !m_bClosingForQuit) {
+                saveLatestOpenedSkinWnds();
+            }
             return;
         }
     }
@@ -1211,6 +1243,30 @@ static uint32_t calcOpenEdgesByCoverage(const CRect &rcA, const vector<CRect> &o
     }
 
     return edges;
+}
+
+void CSkinFactory::reloadAllMemGraphics() {
+    for (CSkinWnd *pWnd : m_listSkinWnds) {
+        if (!pWnd) {
+            continue;
+        }
+        pWnd->discardMemUpdateCache();
+        pWnd->recreateMemGraphics();
+    }
+    if (!GpuRender::isEnabledPreference()) {
+        // 先关掉 bgfx，再拆 Metal layer。否则 shutdown 前后 layer-hosting 可能残留，CPU drawRect 画不上去。
+        GpuRender::shutdown();
+        for (CSkinWnd *pWnd : m_listSkinWnds) {
+            if (pWnd) {
+                gpuNativeRestore(pWnd->getHandle());
+            }
+        }
+    }
+    for (CSkinWnd *pWnd : m_listSkinWnds) {
+        if (pWnd) {
+            pWnd->invalidateRect(nullptr);
+        }
+    }
 }
 
 void CSkinFactory::refreshAllMergedEdges() {

@@ -6,10 +6,12 @@
 //
 
 #import <Carbon/Carbon.h>
+#import <algorithm>
 #import "../WindowTypes.h"
 #import "ViewMacImp.h"
 #import "Window.h"
 #import "../Cursor.h"
+#import "../../GfxRaw/RawGraph.h"
 
 
 @implementation ViewMacImp
@@ -22,15 +24,149 @@
     mIsTextInputMode = false;
     mIsMarkedText = false;
     mMagnification = 0;
+    mGpuDirtyValid = false;
+    mGpuFullDirty = false;
+    mGpuPaintScheduled = false;
+    mLastGpuPaint = 0;
+    mGpuOcclusionRetry = 0;
 
     return self;
 }
 
 - (void)dealloc {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(flushGpuPaint) object:nil];
     [super dealloc];
 }
 
+- (void)paintGpuCanvas:(const CRect *)lpRect {
+    if (!mBaseWnd) {
+        return;
+    }
+    CRawGraph *canvas = mBaseWnd->getMemGraphics();
+    if (!canvas || !canvas->isGpuCanvas()) {
+        return;
+    }
+
+    // Metal layer-hosting 时 AppKit 不会走 drawRect，由 invalidateRect 主动驱动皮肤重绘。
+    CRect rcClip;
+    if (lpRect) {
+        rcClip = *lpRect;
+    } else {
+        rcClip.setLTWH(0, 0, (int)[self frame].size.width, (int)[self frame].size.height);
+    }
+    mBaseWnd->onPaint(canvas, &rcClip);
+}
+
+- (void)scheduleGpuPaint:(const CRect *)lpRect {
+    if (!lpRect) {
+        mGpuFullDirty = true;
+        mGpuDirtyValid = false;
+    } else if (!mGpuFullDirty) {
+        if (!mGpuDirtyValid) {
+            mGpuDirty = *lpRect;
+            mGpuDirtyValid = true;
+        } else {
+            mGpuDirty.left = std::min(mGpuDirty.left, lpRect->left);
+            mGpuDirty.top = std::min(mGpuDirty.top, lpRect->top);
+            mGpuDirty.right = std::max(mGpuDirty.right, lpRect->right);
+            mGpuDirty.bottom = std::max(mGpuDirty.bottom, lpRect->bottom);
+        }
+    }
+
+    if (mGpuPaintScheduled) {
+        return;
+    }
+    mGpuPaintScheduled = true;
+
+    NSTimeInterval delay = 0;
+    CFTimeInterval now = CFAbsoluteTimeGetCurrent();
+    const CFTimeInterval kMinInterval = 1.0 / 60.0;
+    if (mLastGpuPaint > 0 && now - mLastGpuPaint < kMinInterval) {
+        delay = kMinInterval - (now - mLastGpuPaint);
+    }
+    [self performSelector:@selector(flushGpuPaint) withObject:nil afterDelay:delay];
+}
+
+- (void)rescheduleGpuPaintKeepingDirty {
+    if (mGpuPaintScheduled) {
+        return;
+    }
+    mGpuPaintScheduled = true;
+    [self performSelector:@selector(flushGpuPaint) withObject:nil afterDelay:0.05];
+}
+
+- (void)cancelGpuPaint {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(flushGpuPaint) object:nil];
+    mGpuPaintScheduled = false;
+    mGpuFullDirty = false;
+    mGpuDirtyValid = false;
+    mGpuOcclusionRetry = 0;
+}
+
+- (void)flushGpuPaint {
+    mGpuPaintScheduled = false;
+    if (!mGpuFullDirty && !mGpuDirtyValid) {
+        return;
+    }
+
+    // bgfx 提交期间会泵主线程 runloop，另一窗口的 flush 可能重入。
+    // 旧代码直接 return 且脏区已清，该窗口就会一直停在透明底。
+    static bool s_gpuPainting = false;
+    if (s_gpuPainting) {
+        [self rescheduleGpuPaintKeepingDirty];
+        return;
+    }
+
+    NSWindow *wnd = [self window];
+    if (!wnd || ![wnd isVisible] || [wnd isMiniaturized]) {
+        // 保留脏区，等 show / occlusion / deminiaturize 再画。
+        return;
+    }
+
+    CRect rcClip = mGpuDirty;
+    const bool full = mGpuFullDirty || !mGpuDirtyValid;
+    mGpuFullDirty = false;
+    mGpuDirtyValid = false;
+    mLastGpuPaint = CFAbsoluteTimeGetCurrent();
+
+    s_gpuPainting = true;
+    if (full) {
+        [self paintGpuCanvas:nullptr];
+    } else {
+        [self paintGpuCanvas:&rcClip];
+    }
+    s_gpuPainting = false;
+
+    // 仅前台补帧：后台时 occlusion 本来就没有 Visible，再重试会空转约 1 秒。
+    if (![NSApp isActive]) {
+        mGpuOcclusionRetry = 0;
+        return;
+    }
+    const NSWindowOcclusionState occ = [wnd occlusionState];
+    if ((occ & NSWindowOcclusionStateVisible) == 0) {
+        if (mGpuOcclusionRetry < 20) {
+            mGpuOcclusionRetry++;
+            mGpuFullDirty = true;
+            mGpuDirtyValid = false;
+            [self rescheduleGpuPaintKeepingDirty];
+        }
+    } else {
+        mGpuOcclusionRetry = 0;
+    }
+}
+
 - (void)drawRect:(NSRect)rect {
+    // GPU 路径由 Metal layer 上屏；若 AppKit 仍回调 drawRect，只驱动皮肤，避免 CPU 清屏盖住 Metal。
+    if (mBaseWnd && mBaseWnd->getMemGraphics() && mBaseWnd->getMemGraphics()->isGpuCanvas()) {
+        CRect rcClip;
+        NSRectToRect(rect, rcClip);
+        int h = rcClip.height();
+        rcClip.top = [self frame].size.height - rcClip.bottom;
+        rcClip.bottom = rcClip.top + h;
+        [self scheduleGpuPaint:&rcClip];
+        return;
+    }
+
     // Clear the drawing rect.
     // [[NSColor clearColor] set];
     // NSRectFill(rect);

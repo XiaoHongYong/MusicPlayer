@@ -21,6 +21,7 @@
 #include "DlgSaveLyrPrompt.h"
 #include "MPFloatingLyrWnd.h"
 #include "AlbumArtDownloadMgr.h"
+#include "../GfxGpu/GpuRender.h"
 
 
 #define SZ_DEFSKIN          "Neon"
@@ -215,6 +216,8 @@ void MPlayerApp::_quit() {
 
     g_wndFloatingLyr.destroy();
     m_pSkinFactory->quit();
+
+    GpuRender::shutdown();
 
     g_player.onQuit();
 

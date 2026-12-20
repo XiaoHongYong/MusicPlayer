@@ -7,6 +7,7 @@
 
 #include "IWindow.h"
 #include "../GfxRaw/GfxRaw.h"
+#include "../GfxGpu/GpuNative.h"
 
 
 IWindow::IWindow() {
@@ -74,6 +75,11 @@ bool IWindow::recreateMemGraphics() {
     if (!memCanvas->create(m_wndSize.cx, m_wndSize.cy, getHandle())) {
         delete memCanvas;
         return false;
+    }
+    memCanvas->tryEnableGpu();
+    if (!memCanvas->isGpuCanvas()) {
+        // bgfx 初始化失败或用户关闭加速时，拆掉 Metal layer，恢复 CPU 绘制。
+        gpuNativeRestore(getHandle());
     }
     m_pmemGraph = memCanvas;
 

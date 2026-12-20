@@ -7,14 +7,15 @@
   </NormalTabButton>
   <Container Name="Content" Rect="10,0,w-20,h" ClipChildren="true">
     <PreferPage.UI Visible="false" Name="UI" Rect="0,30,w,h-30-10">
-      <NormalFrame Rect="10,10,w-20,70" Text="Skin window settings"/>
+      <NormalFrame Rect="10,10,w-20,95" Text="Skin window settings"/>
       <NormalCheckBox ID="CID_C_ON_TOP" Text="Always on top" Rect="25,30,w-50,"/>
       <NormalCheckBox ID="CID_C_CLICK_THROUGH" Text="Mouse Click Through" Rect="25,55,w-50,"/>
-      <NormalFrame Rect="10,90,w-20,h-90-10" Text="Installed language packs"/>
-      <NormalTextBt ID="CID_SEL_LANGUAGE" Text="Select Language" Rect="20,115,w-40,"/>
+      <NormalCheckBox ID="CID_C_GPU_RENDER" Text="Use hardware acceleration" Rect="25,80,w-50,"/>
+      <NormalFrame Rect="10,115,w-20,h-115-10" Text="Installed language packs"/>
+      <NormalTextBt ID="CID_SEL_LANGUAGE" Text="Select Language" Rect="20,140,w-40,"/>
       <NormalText Text="Current language pack information:"
-                  Rect="20,145,w-40,"/>
-      <NormalText ID="CID_LANGUAGE_INFO" Rect="20,180,w-40,h-150-60" FontHeight="25" AlignText="AT_CENTER"/>
+                  Rect="20,170,w-40,"/>
+      <NormalText ID="CID_LANGUAGE_INFO" Rect="20,205,w-40,h-175-60" FontHeight="25" AlignText="AT_CENTER"/>
     </PreferPage.UI>
     <PreferPage.Skin Name="Skins" Visible="false" Rect="0,30,w,h-30-10">
       <NormalText Rect="10,10,w-45,80" Text="Installed skins:"/>

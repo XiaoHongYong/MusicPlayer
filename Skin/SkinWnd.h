@@ -185,6 +185,7 @@ public:
     void enterInDrawUpdate();
     void leaveInDrawUpdate();
     void cancelDrawUpdate() { m_nInRedrawUpdate--; assert(m_nInRedrawUpdate >= 0); }
+    void discardMemUpdateCache();
 
     CSkinFactory *getSkinFactory() const { return m_pSkinFactory; }
 
@@ -303,8 +304,8 @@ public:
 
 #ifdef _WIN32
     void invalidateRectOfLayeredWindow(const CRect* lpRect);
-    virtual bool invalidateRect(const CRect* lpRect = nullptr, bool bErase = false);
 #endif
+    virtual bool invalidateRect(const CRect* lpRect = nullptr, bool bErase = false);
 
     void startTranslucencyFade();
 

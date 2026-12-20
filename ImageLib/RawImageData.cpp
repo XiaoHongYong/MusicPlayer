@@ -341,6 +341,7 @@ void rawImageBGR24Set(RawImageData *image, uint8_t r, uint8_t g, uint8_t b) {
         }
         pRow += image->stride;
     }
+    image->markDirty();
 }
 
 void rawImageBGRA32Set(RawImageData *image, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
@@ -361,6 +362,7 @@ void rawImageBGRA32Set(RawImageData *image, uint8_t r, uint8_t g, uint8_t b, uin
         }
         pRow += image->stride;
     }
+    image->markDirty();
 }
 
 void rawImageSet(RawImageData *image, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
@@ -563,6 +565,7 @@ void adjustImageHue(RawImageData *pImage, float hueOffset) {
     } else if (pImage->bitCount == 24) {
         adjustImageHue24(pImage, hueOffset);
     }
+    pImage->markDirty();
 }
 
 // hueOffset: 0-360
@@ -604,6 +607,7 @@ void adjustImageHue(RawImageData *pImage, float hueOffset, float saturationRatio
     } else if (pImage->bitCount == 24) {
         adjustImageHue24(pImage, hueOffset, saturationRatio, luminanceRatio);
     }
+    pImage->markDirty();
 }
 
 COLORREF HLSToRGB(float hue, float saturation, float luminance) {
@@ -842,6 +846,14 @@ void HLSTest()
 //////////////////////////////////////////////////////////////////////////
 //////////////////////////////////////////////////////////////////////////
 
+namespace {
+RawImageFreeHook g_rawImageFreeHook = nullptr;
+}
+
+void setRawImageFreeHook(RawImageFreeHook hook) {
+    g_rawImageFreeHook = hook;
+}
+
 RawImageData::RawImageData() {
     buff = nullptr;
     width = height = 0;
@@ -851,6 +863,8 @@ RawImageData::RawImageData() {
 
     nClrUsed = 0;
     pallete = nullptr;
+    serial = 1;
+    gpuDynamic = false;
 }
 
 RawImageData::~RawImageData() {
@@ -871,6 +885,7 @@ void RawImageData::attach(uint8_t *buf, int nWidth, int nHeight, int nBitCount) 
     }
 
     stride = -BMPWIDTHBYTES(width, nBitCount);
+    markDirty();
 }
 
 void RawImageData::exchange(RawImageData *other) {
@@ -882,6 +897,10 @@ void RawImageData::exchange(RawImageData *other) {
     std::swap(pixFormat, other->pixFormat);
     std::swap(nClrUsed, other->nClrUsed);
     std::swap(pallete, other->pallete);
+    std::swap(serial, other->serial);
+    std::swap(gpuDynamic, other->gpuDynamic);
+    markDirty();
+    other->markDirty();
 }
 
 void RawImageData::detach() {
@@ -911,6 +930,7 @@ bool RawImageData::create(int nWidth, int nHeight, int nBitCount) {
         pallete = new RGBQUAD[256];
     }
 
+    markDirty();
     return true;
 }
 
@@ -991,6 +1011,9 @@ RGBQUAD RawImageData::getPixel(int x, int y) const {
 }
 
 void RawImageData::free() {
+    if (g_rawImageFreeHook) {
+        g_rawImageFreeHook(this);
+    }
     if (buff) {
         delete[] buff;
         buff = nullptr;

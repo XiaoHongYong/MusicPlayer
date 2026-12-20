@@ -6,6 +6,7 @@
 
 #include "GfxRaw.h"
 #include "RawImage.h"
+#include "../GfxGpu/GpuCanvas.h"
 
 #include "ImageBuffBlt.h"
 
@@ -363,6 +364,12 @@ bool CRawImage::blt(CRawGraph *canvas, int xDest, int yDest, int widthDest, int 
         bpm &= ~BPM_CHANNEL_ALPHA;
     }
 
+    if (canvas->isGpuCanvas()) {
+        canvas->bltImage(rcDst.left, rcDst.top, rcDst.width(), rcDst.height(),
+            getRawImageData(canvas->getScaleFactor()).get(), xSrc, ySrc, bpm, 255);
+        return true;
+    }
+
     // 需要进行像素绘制，转换为内存坐标
     rcDst = canvas->scale(rcDst);
     xSrc = canvas->scale(xSrc);
@@ -411,6 +418,18 @@ bool CRawImage::maskBlt(CRawGraph *canvas, int xDest, int yDest, int widthDest, 
 
     if (!canvas->getEnableAlphaChannel()) {
         bpm &= ~BPM_CHANNEL_ALPHA;
+    }
+
+    if (canvas->isGpuCanvas()) {
+        canvas->gpuPrepareDraw();
+        CRect rcPhys = canvas->scale(rcDst);
+        const int xSrcPhys = (int)canvas->scale(xSrc);
+        const int ySrcPhys = (int)canvas->scale(ySrc);
+        canvas->gpuCanvas()->bltMask(rcPhys.left, rcPhys.top, rcPhys.width(), rcPhys.height(),
+            getRawImageData(canvas->getScaleFactor()).get(), xSrcPhys, ySrcPhys,
+            imgMask->getRawImageData(canvas->getScaleFactor()).get(), xSrcPhys, ySrcPhys,
+            bpm, canvas->getOpacityPainting());
+        return true;
     }
 
     // 需要进行像素绘制，转换为内存坐标
@@ -524,6 +543,14 @@ bool CRawImage::stretchBlt(CRawGraph *canvas, int xDest, int yDest, int widthDes
 
     if (!canvas->getEnableAlphaChannel()) {
         bpm &= ~BPM_CHANNEL_ALPHA;
+    }
+
+    if (canvas->isGpuCanvas()) {
+        canvas->stretchBltImage(rcDst.left, rcDst.top, rcDst.width(), rcDst.height(),
+            getRawImageData(canvas->getScaleFactor()).get(),
+            rcSrc.x1, rcSrc.y1, rcSrc.x2 - rcSrc.x1, rcSrc.y2 - rcSrc.y1,
+            bpm, canvas->getOpacityPainting());
+        return true;
     }
 
     assert(rcSrc.x1 >= xSrc);

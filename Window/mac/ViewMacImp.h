@@ -8,6 +8,7 @@
 //
 
 #import <Cocoa/Cocoa.h>
+#import "../WindowTypes.h"
 
 class Window;
 class Cursor;
@@ -46,10 +47,23 @@ inline CPoint NSPointToCPoint(const NSPoint &nsPoint, int wndHeight) {
     CGFloat mMagnification;
 
     NSPoint mInitPt;
+
+    // GPU 绘制合并到约 60fps，避免每次 invalidate 都立刻整窗提交。
+    CRect mGpuDirty;
+    bool mGpuDirtyValid;
+    bool mGpuFullDirty;
+    bool mGpuPaintScheduled;
+    CFTimeInterval mLastGpuPaint;
+    int mGpuOcclusionRetry;
 }
 
 - (void)setOwnerBaseWnd:(Window*)baseWnd;
 - (void)setCursor:(Cursor *)cursor;
+- (void)paintGpuCanvas:(const CRect *)lpRect;
+- (void)scheduleGpuPaint:(const CRect *)lpRect;
+- (void)flushGpuPaint;
+- (void)rescheduleGpuPaintKeepingDirty;
+- (void)cancelGpuPaint;
 
 // 在编辑框开始/结束编辑时需要调用
 - (void)startTextInput;

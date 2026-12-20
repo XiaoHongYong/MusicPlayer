@@ -168,6 +168,19 @@ function generate_i18n() {
     exit_if_err "Failed to generate i18n (tools/i18n_extract.py)."
 }
 
+# bgfx shaderc 可用时生成 GPU UI shader；缺失则运行时回退 CPU。
+function generate_gpu_shaders() {
+    if [ ! -f "${CUR_DIR}/tools/compile_gpu_shaders.py" ]; then
+        return 0
+    fi
+    echo "Generate GPU UI shaders..."
+    if "${PYTHON[@]}" "${CUR_DIR}/tools/compile_gpu_shaders.py"; then
+        echo "OK"
+    else
+        echo "WARNING: GPU shaders not generated; UI will fall back to CPU if bgfx cannot load programs."
+    fi
+}
+
 # player.ico / MusicPlayer.icns 等在 .gitignore，需从母版生成。
 function ensure_app_icons() {
     local need=0
@@ -688,6 +701,10 @@ if [[ $DESKTOP_PIPELINE == 1 ]] ; then
 
     if [[ $ACTION_GENERATE ]] || [[ $ACTION_PACK ]] || [[ $ACTION_LANG ]] ; then
         generate_i18n
+    fi
+
+    if [[ $ACTION_GENERATE ]] || [[ $ACTION_BUILD ]] ; then
+        generate_gpu_shaders
     fi
 
     if [[ $ACTION_PACK ]] ; then

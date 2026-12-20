@@ -20,6 +20,9 @@ static void flushWheelAxis(Window *wnd, float *accum, float delta, uint32_t keys
     }
 }
 
+// bgfx 在渲染线程读 occlusionState，这里只缓存主线程上的前后台状态。
+static BOOL s_gpuAppActive = YES;
+
 @implementation WindowMacImp
 
 - (id)initWithContentRect:(NSRect)contentRect styleMask:(NSUInteger)aStyle
@@ -33,13 +36,57 @@ backing:(NSBackingStoreType)bufferingType defer:(BOOL)flag {
         [self setBackgroundColor:[NSColor clearColor]];
         [self setOpaque:NO];
         [self setDelegate: self];
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        [nc addObserver:self selector:@selector(onAppDidBecomeActive:)
+            name:NSApplicationDidBecomeActiveNotification object:nil];
+        [nc addObserver:self selector:@selector(onAppDidResignActive:)
+            name:NSApplicationDidResignActiveNotification object:nil];
+        s_gpuAppActive = [NSApp isActive] ? YES : s_gpuAppActive;
     }
 
     mBaseWnd = nullptr;
     mYScroll = 0;
     mXScroll = 0;
+    mGpuAllowDrawable = NO;
 
     return self;
+}
+
+- (NSWindowOcclusionState)occlusionState {
+    NSWindowOcclusionState state = [super occlusionState];
+    // 皮肤窗是透明底 + Metal layer。前台时系统可能不带 Visible，bgfx 会画到
+    // dummy texture，窗口一直透明。仅在应用处于前台时强制 Visible。
+    // 切到后台后若仍强制 Visible，bgfx 会调用 nextDrawable，最多阻塞 1 秒。
+    if (mGpuAllowDrawable && s_gpuAppActive) {
+        state |= NSWindowOcclusionStateVisible;
+    }
+    return state;
+}
+
+- (void)onAppDidBecomeActive:(NSNotification *)notification {
+    s_gpuAppActive = YES;
+    if (mBaseWnd && mGpuAllowDrawable) {
+        mBaseWnd->invalidateRect();
+    }
+}
+
+- (void)onAppDidResignActive:(NSNotification *)notification {
+    s_gpuAppActive = NO;
+}
+
+- (void)orderFront:(id)sender {
+    [super orderFront:sender];
+    mGpuAllowDrawable = YES;
+}
+
+- (void)makeKeyAndOrderFront:(id)sender {
+    [super makeKeyAndOrderFront:sender];
+    mGpuAllowDrawable = YES;
+}
+
+- (void)orderOut:(id)sender {
+    mGpuAllowDrawable = NO;
+    [super orderOut:sender];
 }
 
 - (void)windowDidChangeBackingProperties:(NSNotification *)notification {
@@ -108,6 +155,7 @@ backing:(NSBackingStoreType)bufferingType defer:(BOOL)flag {
 }
 
 - (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     for (MapNSTimer::iterator it = mMapTimer.begin(); it != mMapTimer.end(); ++it) {
         NSTimer *timer = (*it).second;
         [timer invalidate];
@@ -198,7 +246,14 @@ backing:(NSBackingStoreType)bufferingType defer:(BOOL)flag {
 }
 
 - (void)windowDidExpose:(NSNotification *)notification {
-    // DBG_LOG0("windowDidExpose");
+    // GPU 路径不走 drawRect，重新露出来时必须主动提交，否则会一直透明。
+    mBaseWnd->invalidateRect();
+}
+
+- (void)windowDidChangeOcclusionState:(NSNotification *)notification {
+    if (([self occlusionState] & NSWindowOcclusionStateVisible) != 0) {
+        mBaseWnd->invalidateRect();
+    }
 }
 
 //- (void)windowWillMove:(NSNotification *)notification;
@@ -240,8 +295,11 @@ backing:(NSBackingStoreType)bufferingType defer:(BOOL)flag {
 }
 
 //- (void)windowWillMiniaturize:(NSNotification *)notification;
-//- (void)windowDidMiniaturize:(NSNotification *)notification;
+- (void)windowDidMiniaturize:(NSNotification *)notification {
+    mGpuAllowDrawable = NO;
+}
 - (void)windowDidDeminiaturize:(NSNotification *)notification {
+    mGpuAllowDrawable = YES;
     mBaseWnd->invalidateRect();
 }
 //- (void)windowDidUpdate:(NSNotification *)notification;

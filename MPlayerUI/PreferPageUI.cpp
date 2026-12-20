@@ -1,6 +1,7 @@
 ﻿#include "MPlayerApp.h"
 #include "PreferPageUI.h"
 #include "PreferenceDlg.h"
+#include "../GfxGpu/GpuRender.h"
 
 
 //////////////////////////////////////////////////////////////////////////
@@ -16,6 +17,7 @@ public:
         CPagePfBase::onInitialUpdate();
 
         addOptBool(ET_NULL, SZ_SECT_UI, "topmost", true, "CID_C_ON_TOP");
+        addOptBool(ET_NULL, SZ_SECT_UI, "GpuRender", true, "CID_C_GPU_RENDER");
 
         // Click though...
         setUIObjectProperty("CID_C_CLICK_THROUGH", "CurStatus",
@@ -34,6 +36,11 @@ public:
             bool bValue = isButtonChecked(nId);
             g_profile.writeInt(SZ_SECT_UI, "topmost", bValue);
             MPlayerApp::getMPSkinFactory()->topmostAll(bValue);
+        } else if (nId == getIDByName("CID_C_GPU_RENDER")) {
+            bool bValue = isButtonChecked(nId);
+            GpuRender::setEnabledPreference(bValue);
+            MPlayerApp::getMPSkinFactory()->reloadAllMemGraphics();
+            return true;
         } else if (nId == getIDByName("CID_C_CLICK_THROUGH")) {
             MPlayerApp::getMPSkinFactory()->setClickThrough(isButtonChecked(nId));
         } else if (nId == getIDByName("CID_SEL_LANGUAGE")) {

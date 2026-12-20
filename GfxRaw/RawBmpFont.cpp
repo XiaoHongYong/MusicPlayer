@@ -9,6 +9,7 @@
 #include "RawBmpFont.h"
 #include "ImageBuffBlt.h"
 #include "RawGlyphSet.hpp"
+#include "../GfxGpu/GpuCanvas.h"
 #include <cmath>
 
 
@@ -867,11 +868,71 @@ bool CRawBmpFont::drawTextEx(CRawGraph *canvas, const CRect &rcPos, const CColor
     return drawTextClip(canvas, x, y, width, xLeftClipOffset, clrText, text, len, bDrawAlphaChannel);
 }
 
+static bool clipGlyphRect(int &xDst, int &yDst, int &xDstEnd, int &yDstEnd, int &xSrc, int &ySrc, const CRect &rcClip) {
+    if (xDstEnd > rcClip.right) {
+        xDstEnd = rcClip.right;
+    }
+    if (yDstEnd > rcClip.bottom) {
+        yDstEnd = rcClip.bottom;
+    }
+    if (xDst < rcClip.left) {
+        xSrc = rcClip.left - xDst;
+        xDst = rcClip.left;
+    }
+    if (yDst < rcClip.top) {
+        ySrc = rcClip.top - yDst;
+        yDst = rcClip.top;
+    }
+    return xDst < xDstEnd && yDst < yDstEnd;
+}
+
+static void drawGlyphGpu(CRawGraph *canvas, GpuCanvas *gpu, int x, int y, CRect &rcClip, bool outlined,
+    Glyph *glyph, int opacity, const CColor &clr, bool drawAlpha, CRawBmpFont *font) {
+    int xSrc = 0, ySrc = 0;
+    int xDst = x - MARGIN_FONT + glyph->leftOffset;
+    int yDst = y - MARGIN_FONT + glyph->topOffset;
+    int xDstEnd = xDst + glyph->widthBitmap;
+    int yDstEnd = yDst + glyph->heightBitmap;
+    const uint8_t *bitmap = glyph->bitmap;
+    int bmpW = glyph->widthBitmap;
+    int bmpH = glyph->heightBitmap;
+    int stride = glyph->widthBytes();
+    if (outlined) {
+        bitmap = glyph->bitmapOutlined;
+        bmpW = glyph->widthOutlined();
+        bmpH = glyph->heightOutlined();
+        stride = glyph->widthBytesOutlined();
+        xDst -= glyph->marginOutlined / 2;
+        yDst -= glyph->marginOutlined / 2;
+        xDstEnd += glyph->marginOutlined / 2;
+        yDstEnd += glyph->marginOutlined / 2;
+    }
+    if (!bitmap || !clipGlyphRect(xDst, yDst, xDstEnd, yDstEnd, xSrc, ySrc, rcClip)) {
+        return;
+    }
+    const int w = xDstEnd - xDst;
+    const int h = yDstEnd - yDst;
+    if (outlined || font->getOverlayMode() == CRawBmpFont::OM_COLOR) {
+        gpu->bltGlyph(xDst, yDst, w, h, bitmap, bmpW, bmpH, stride, xSrc, ySrc, w, h, clr, opacity, drawAlpha);
+        return;
+    }
+    const int patY = ySrc + glyph->topOffset;
+    if (font->getOverlayMode() == CRawBmpFont::OM_PATTERN) {
+        gpu->bltGlyphPattern(xDst, yDst, w, h, bitmap, bmpW, bmpH, stride, xSrc, ySrc, w, h,
+            font->getPattern1().get(), xDst, patY, opacity);
+    } else if (font->getOverlayMode() == CRawBmpFont::OM_DUAL_PATTERN) {
+        gpu->bltGlyphDualPattern(xDst, yDst, w, h, bitmap, bmpW, bmpH, stride, xSrc, ySrc, w, h,
+            font->getPattern1().get(), xDst, patY, font->getPatternAlpha1(),
+            font->getPattern2().get(), xDst, patY, font->getPatternAlpha2(), opacity);
+    } else if (font->getOverlayMode() == CRawBmpFont::OM_PATTERN_COLOR) {
+        gpu->bltGlyphPatternColor(xDst, yDst, w, h, bitmap, bmpW, bmpH, stride, xSrc, ySrc, w, h,
+            font->getPattern1().get(), xDst, patY, font->getPatternAlpha1(), font->getPatternColor2(), opacity);
+    }
+}
+
 bool CRawBmpFont::drawTextClip(CRawGraph *canvas, float x, float y, float width, float xLeftClipOffset, const CColor &clrText, cstr_t text, size_t len, bool bDrawAlphaChannel)
 {
     uint8_t textAlpha = canvas->getOpacityPainting();
-    RawImageData *pGraphRaw = canvas->getRawBuff();
-    agg::rendering_buffer bufGraph(pGraphRaw->buff, pGraphRaw->width, pGraphRaw->height, pGraphRaw->stride);
 
     CRect rcClip;
     canvas->getClipBoundBox(rcClip);
@@ -888,6 +949,31 @@ bool CRawBmpFont::drawTextClip(CRawGraph *canvas, float x, float y, float width,
     canvas->mapAndScale(rcClip);
     x = canvas->mapAndScaleX(x);
     y = canvas->mapAndScaleX(y);
+
+    if (canvas->isGpuCanvas()) {
+        canvas->gpuPrepareDraw();
+        GpuCanvas *gpu = canvas->gpuCanvas();
+        RtlStringIterator gpuIterator(text);
+        for (; gpuIterator.getPos() < len; ++gpuIterator) {
+            Glyph *glyph = m_prawGlyphSet->getGlyph(gpuIterator.curChar());
+            if (!glyph) {
+                continue;
+            }
+            if (x >= rcClip.right) {
+                return true;
+            }
+            if (x + glyph->nWidth <= rcClip.left) {
+                x += glyph->nWidth;
+                continue;
+            }
+            drawGlyphGpu(canvas, gpu, (int)x, (int)y, rcClip, false, glyph, textAlpha, clrText, bDrawAlphaChannel, this);
+            x += glyph->nWidth;
+        }
+        return true;
+    }
+
+    RawImageData *pGraphRaw = canvas->getRawBuff();
+    agg::rendering_buffer bufGraph(pGraphRaw->buff, pGraphRaw->width, pGraphRaw->height, pGraphRaw->stride);
 
     RtlStringIterator strIterator(text);
     for (; strIterator.getPos() < len; ++strIterator) {
@@ -991,9 +1077,6 @@ bool CRawBmpFont::outlinedDrawTextClip(CRawGraph *canvas, float x, float y, floa
 {
     uint8_t textAlpha = canvas->getOpacityPainting();
 
-    RawImageData *pGraphRaw = canvas->getRawBuff();
-    agg::rendering_buffer bufGraph(pGraphRaw->buff, pGraphRaw->width, pGraphRaw->height, pGraphRaw->stride);
-
     CRect rcClip;
     canvas->getClipBoundBox(rcClip);
 
@@ -1009,6 +1092,39 @@ bool CRawBmpFont::outlinedDrawTextClip(CRawGraph *canvas, float x, float y, floa
     canvas->mapAndScale(rcClip);
     x = canvas->mapAndScaleX(x);
     y = canvas->mapAndScaleX(y);
+
+    if (canvas->isGpuCanvas()) {
+        canvas->gpuPrepareDraw();
+        GpuCanvas *gpu = canvas->gpuCanvas();
+        RtlStringIterator gpuIterator(text);
+        for (; gpuIterator.getPos() < len; ++gpuIterator) {
+            Glyph *glyph = m_prawGlyphSet->getGlyph(gpuIterator.curChar());
+            if (!glyph) {
+                continue;
+            }
+            if (x >= rcClip.right) {
+                return true;
+            }
+            if (x + glyph->nWidth <= rcClip.left) {
+                x += glyph->nWidth;
+                continue;
+            }
+            if (!glyph->bitmapOutlined && glyph->bitmap) {
+                createOutlinedGlyph(glyph, m_marginOutlined, m_shadowMode);
+            }
+            if (glyph->bitmapOutlined) {
+                drawGlyphGpu(canvas, gpu, (int)x, (int)y, rcClip, true, glyph, textAlpha, clrBorder, bDrawAlphaChannel, this);
+            }
+            if (glyph->bitmap) {
+                drawGlyphGpu(canvas, gpu, (int)x, (int)y, rcClip, false, glyph, textAlpha, clrText, bDrawAlphaChannel, this);
+            }
+            x += glyph->nWidth;
+        }
+        return true;
+    }
+
+    RawImageData *pGraphRaw = canvas->getRawBuff();
+    agg::rendering_buffer bufGraph(pGraphRaw->buff, pGraphRaw->width, pGraphRaw->height, pGraphRaw->stride);
 
     RtlStringIterator strIterator(text);
     for (; strIterator.getPos() < len; ++strIterator) {

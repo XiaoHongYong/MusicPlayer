@@ -17,6 +17,8 @@ class Window;
     MapNSTimer mMapTimer;
     Window *mBaseWnd;
     float mYScroll, mXScroll;
+    // 主线程维护：窗口已显示且未最小化时，允许 bgfx 取真实 Metal drawable。
+    BOOL mGpuAllowDrawable;
 }
 
 - (void)setTimer:(int)idTimer duration:(int)duration;

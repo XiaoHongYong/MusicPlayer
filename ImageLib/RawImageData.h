@@ -77,6 +77,7 @@ public:
     void free();
 
     void setClrUsed(int _nClrUsed);
+    void markDirty() { ++serial; }
 
     uint8_t *rowPtr(int y) const {
         if (stride > 0) {
@@ -127,6 +128,10 @@ public:
     uint8_t                     nClrUsed;
     RGBQUAD                     *pallete;
 
+    // GPU 纹理缓存：静态图上传一次；CRawGraph 画布像素会变，每次 blit 都要重传。
+    uint32_t                    serial = 1;
+    bool                        gpuDynamic = false;
+
 };
 
 using RawImageDataPtr = std::shared_ptr<RawImageData>;
@@ -141,6 +146,9 @@ cstr_t guessPictureDataExt(const StringView &imageData);
 RawImageDataPtr convertTo24BppRawImage(const RawImageDataPtr &src);
 
 RawImageDataPtr duplicateRawImage(RawImageData *src);
+
+using RawImageFreeHook = void (*)(RawImageData *);
+void setRawImageFreeHook(RawImageFreeHook hook);
 
 void rawImageBGR24Set(RawImageData *image, uint8_t r, uint8_t g, uint8_t b);
 void rawImageBGRA32Set(RawImageData *image, uint8_t r, uint8_t g, uint8_t b, uint8_t a);

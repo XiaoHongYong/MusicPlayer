@@ -9,6 +9,7 @@
 #import "../WindowTypes.h"
 #import "Window.h"
 #import "WindowHandleHolder.h"
+#import "../../GfxRaw/RawGraph.h"
 
 
 void showInFinder(cstr_t filename) {
@@ -97,6 +98,8 @@ bool Window::createForSkin(cstr_t szClassName, cstr_t szCaption, int x, int y, i
 
     if (bVisible) {
         [w makeKeyAndOrderFront:w];
+        // GPU layer-hosting 不会走 drawRect；显示后再整窗提交一次，避免首帧画在窗口可见之前。
+        invalidateRect();
     }
     // [w orderFront:NSApp];
 
@@ -239,6 +242,7 @@ void Window::showNoActivate() {
 void Window::show() {
     if (m_handleHolder->window) {
         [m_handleHolder->window orderFront:NSApp];
+        invalidateRect();
     }
 }
 
@@ -457,6 +461,11 @@ bool Window::invalidateRect(const CRect *lpRect, bool bErase) {
         } else {
             int h = lpRect->bottom - lpRect->top;
             [m_handleHolder->view setNeedsDisplayInRect: NSMakeRect(lpRect->left, [m_handleHolder->view frame].size.height - lpRect->bottom, lpRect->right - lpRect->left, h)];
+        }
+        // GPU 接管后视图是 layer-hosting，setNeedsDisplay 不会触发 drawRect。
+        // 合并到显示刷新节奏，避免可视化每帧都立刻整窗提交。
+        if (m_pmemGraph && m_pmemGraph->isGpuCanvas()) {
+            [m_handleHolder->view scheduleGpuPaint:lpRect];
         }
     }
 

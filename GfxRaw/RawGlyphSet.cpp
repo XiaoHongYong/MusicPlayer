@@ -6,6 +6,7 @@
 //
 
 #include "RawGlyphSet.hpp"
+#include "../GfxGpu/GpuCanvas.h"
 
 
 #define MEM_CLEAN_DURATION      (1000 * 60 * 2)
@@ -59,9 +60,11 @@ Glyph::Glyph() {
 
 Glyph::~Glyph() {
     if (bitmapOutlined) {
+        gpuCanvasReleaseGlyphBitmap(bitmapOutlined);
         delete[] bitmapOutlined;
     }
     if (bitmap) {
+        gpuCanvasReleaseGlyphBitmap(bitmap);
         delete[] bitmap;
     }
 }
@@ -124,10 +127,12 @@ Glyph *CRawGlyphSet::getGlyph(string &ch) {
             auto glyphClean = (*itClean).second;
             if (now - glyphClean->nLastUsedTime >= MEM_CLEAN_DURATION) {
                 if (glyphClean->bitmap) {
+                    gpuCanvasReleaseGlyphBitmap(glyphClean->bitmap);
                     delete[] glyphClean->bitmap;
                     glyphClean->bitmap = nullptr;
                     glyphClean->freed = true;
                     if (glyphClean->bitmapOutlined) {
+                        gpuCanvasReleaseGlyphBitmap(glyphClean->bitmapOutlined);
                         delete[] glyphClean->bitmapOutlined;
                         glyphClean->bitmapOutlined = nullptr;
                     }

@@ -72,6 +72,8 @@ add_subdirectory(${PROJECT_SOURCE_DIR}/third-parties/glog glog)
 add_subdirectory(${PROJECT_SOURCE_DIR}/third-parties/libuv uv_a)
 add_subdirectory(${PROJECT_SOURCE_DIR}/third-parties/Agg agg_STATIC)
 
+include(${PROJECT_SOURCE_DIR}/cmake/bgfx.cmake)
+
 set(ENABLE_PROGRAMS OFF)
 set(ENABLE_TESTING OFF)
 set(ENABLE_PROGRAMS OFF)
@@ -135,6 +137,7 @@ endif(UT)
 set(SRC_PATHS
     ${PROJECT_SOURCE_DIR}/Utils
     ${PROJECT_SOURCE_DIR}/GfxRaw
+    ${PROJECT_SOURCE_DIR}/GfxGpu
     ${PROJECT_SOURCE_DIR}/HttpLib
     ${PROJECT_SOURCE_DIR}/ImageLib
     ${PROJECT_SOURCE_DIR}/ImageLib/jpeg
@@ -165,6 +168,7 @@ if (APPLE)
         ${PROJECT_SOURCE_DIR}/Window/mac
         ${PROJECT_SOURCE_DIR}/Skin/mac
         ${PROJECT_SOURCE_DIR}/GfxRaw/mac
+        ${PROJECT_SOURCE_DIR}/GfxGpu/mac
         ${PROJECT_SOURCE_DIR}/MPlayerUI/mac
         ${PROJECT_SOURCE_DIR}/MPlayerUI/mac/imported/SPMediaKeyTap
         ${PROJECT_SOURCE_DIR}/MPlayerEngine/mac
@@ -176,6 +180,7 @@ elseif (LINUX)
         ${PROJECT_SOURCE_DIR}/Window/gtk2
         ${PROJECT_SOURCE_DIR}/Skin/gtk2
         ${PROJECT_SOURCE_DIR}/GfxRaw/gtk2
+        ${PROJECT_SOURCE_DIR}/GfxGpu/gtk2
         ${PROJECT_SOURCE_DIR}/MPlayerUI/gtk2
         ${PROJECT_SOURCE_DIR}/MPlayerEngine/linux
     )
@@ -185,6 +190,7 @@ else ()
         ${PROJECT_SOURCE_DIR}/Window/win32
         ${PROJECT_SOURCE_DIR}/Skin/win32
         ${PROJECT_SOURCE_DIR}/GfxRaw/win32
+        ${PROJECT_SOURCE_DIR}/GfxGpu/win32
         ${PROJECT_SOURCE_DIR}/MPlayerUI/win32
         ${PROJECT_SOURCE_DIR}/MPlayerEngine/win32
     )
@@ -274,6 +280,14 @@ if(APPLE)
         XCODE_ATTRIBUTE_CLANG_CXX_LANGUAGE_STANDARD "c++17"
     )
 endif()
+if(MP_WITH_BGFX)
+    # 当前 bgfx/bx 要求 C++20，仅 GPU 实现文件提升标准，其余仍按 C++17。
+    file(GLOB MP_GPU_CXX "${PROJECT_SOURCE_DIR}/GfxGpu/*.cpp")
+    set_source_files_properties(${MP_GPU_CXX} PROPERTIES
+        CXX_STANDARD 20
+        COMPILE_FLAGS "-std=gnu++20"
+    )
+endif()
 
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${PROJECT_SOURCE_DIR}
@@ -293,6 +307,15 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${PROJECT_SOURCE_DIR}/third-parties/mbedtls/include
     ${PROJECT_SOURCE_DIR}/third-parties/asio/include
 )
+
+if(MP_WITH_BGFX)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE WITH_BGFX=1)
+    target_include_directories(${PROJECT_NAME} PRIVATE
+        ${PROJECT_SOURCE_DIR}/third-parties/bgfx/include
+        ${PROJECT_SOURCE_DIR}/third-parties/bx/include
+        ${PROJECT_SOURCE_DIR}/third-parties/bimg/include
+    )
+endif()
 
 # Optional LAN Sync Rust staticlib (./tools/build_lan_sync.sh)
 set(LAN_SYNC_FOUND FALSE)
@@ -343,4 +366,14 @@ else(APPLE)
 endif()
 
 target_link_libraries(${PROJECT_NAME} PRIVATE ${OS_LINK_OPTS} FLAC faad TinyJS_STATIC agg_STATIC glogbase uv_a mbedtls spng_static zlibstatic)
+if(MP_WITH_BGFX)
+    target_link_libraries(${PROJECT_NAME} PRIVATE bgfx_STATIC)
+    if(APPLE)
+        target_link_libraries(${PROJECT_NAME} PRIVATE "-framework Metal" "-framework MetalKit" "-framework QuartzCore" "-framework IOKit")
+    elseif(WIN32)
+        target_link_libraries(${PROJECT_NAME} PRIVATE d3d11 dxgi d3dcompiler)
+    else()
+        target_link_libraries(${PROJECT_NAME} PRIVATE GL X11)
+    endif()
+endif()
 # -static-libstdc++

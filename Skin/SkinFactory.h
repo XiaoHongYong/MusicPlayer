@@ -266,8 +266,12 @@ public:
     virtual void onSkinWndCreate(CSkinWnd *pSkinWnd);
     virtual void onSkinWndDestory(CSkinWnd *pSkinWnd);
 
+    // 把当前仍打开的副窗写入 LatestOpenedSkinWnds
+    void saveLatestOpenedSkinWnds();
+
     // 刷新所有 EnableEdgeMerge 窗口的开边状态
     void refreshAllMergedEdges();
+    void reloadAllMemGraphics();
 
     virtual void onMainSkinWndDestory(CSkinWnd *pSkinWnd);
 

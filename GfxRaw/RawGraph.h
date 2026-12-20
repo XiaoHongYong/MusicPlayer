@@ -41,6 +41,7 @@ enum PixPosition {
 
 
 class CRawBmpFont;
+class GpuCanvas;
 
 //
 // CRawGraph 是直接使用 CPU 操作内存修改图像数据的画布
@@ -113,6 +114,18 @@ public:
 
     bool create(int cx, int cy, WindowHandle windowHandle, int nBitCount = 32) override;
 
+    // 仅窗口背板调用：成功则后续绘制走 GPU，失败保持 CPU。
+    bool tryEnableGpu();
+    bool isGpuCanvas() const { return m_gpu != nullptr; }
+    GpuCanvas *gpuCanvas() { return m_gpu; }
+    void gpuPrepareDraw();
+    CRawGraph *gpuScratchForCpuDraw();
+    void gpuCommitScratch();
+    void gpuFilterReflect(int x, int y, int xMax, int yMax, int objTop, int objHeight, float startPercent);
+
+    RawImageData *getRawBuff();
+    uint8_t *getBuff();
+
     int width() const { return m_width; }
     int height() const { return m_height; }
 
@@ -124,6 +137,8 @@ public:
     void roundedRect(float x, float y, float width, float height, float radius);
     void fillRoundedRect(float x, float y, float width, float height, float radius, const CColor &clrFill);
     void fillPath(const VecPoints &points, const CColor &clrFill);
+    // 逻辑坐标凸多边形填充；GPU 直接画，CPU 回退到 fillPath。
+    void fillConvexLogical(const float *xy, int count, const CColor &clrFill);
 
     void setPen(const CRawPen &pen);
 
@@ -185,6 +200,9 @@ public:
 
     // 目标与源均为逻辑坐标（与 fillRect / stretchBlt 一致）；image 为同 scale 的物理缓冲，内部统一换算。
     void bltImage(int xDest, int yDest, int widthDest, int heightDest, RawImageData *image, int xSrc, int ySrc, BlendPixMode bpm = BPM_BLEND, int nOpacitySrc = 255);
+    void stretchBltImage(int xDest, int yDest, int widthDest, int heightDest, RawImageData *image,
+        float xSrc, float ySrc, float widthSrc, float heightSrc, BlendPixMode bpm = BPM_BLEND, int nOpacitySrc = 255,
+        float rotateRad = 0.f);
 
     int getOpacityPainting() const { return m_nOpacityPainting; }
     int setOpacityPainting(int nOpacityPainting) { int nOrg = m_nOpacityPainting; m_nOpacityPainting = nOpacityPainting; return nOrg; }
@@ -238,6 +256,13 @@ protected:
     CPoint                      m_ptOrigin;
 
     bool                        m_bAlphaChannelEnabled;
+
+    GpuCanvas                   *m_gpu = nullptr;
+    bool                        m_cpuDirty = false;
+    bool                        m_scratchDirty = false;
+    CRect                       m_scratchClip;
+
+    void gpuSyncToCpu();
 
 };
 
