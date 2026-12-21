@@ -317,13 +317,18 @@ if(MP_WITH_BGFX)
     )
 endif()
 
-# Optional LAN Sync Rust staticlib (./tools/build_lan_sync.sh)
+# LAN Sync Rust staticlib（./tools/build_lan_sync.sh）。
+# Unix 产物 liblan_sync.a；Windows MSVC 产物 lan_sync.lib。
 set(LAN_SYNC_FOUND FALSE)
 foreach(_cand
     "${PROJECT_SOURCE_DIR}/third-parties/lan-sync/lib/liblan_sync.a"
+    "${PROJECT_SOURCE_DIR}/third-parties/lan-sync/lib/lan_sync.lib"
+    "${PROJECT_SOURCE_DIR}/third-parties/lan-sync/lib/liblan_sync.lib"
     "${PROJECT_SOURCE_DIR}/third-parties/lan-sync/lib/liblan_sync.dylib"
     "${PROJECT_SOURCE_DIR}/lan-sync-protocol/target/release/liblan_sync.a"
     "${PROJECT_SOURCE_DIR}/lan-sync-protocol/target/debug/liblan_sync.a"
+    "${PROJECT_SOURCE_DIR}/lan-sync-protocol/target/release/lan_sync.lib"
+    "${PROJECT_SOURCE_DIR}/lan-sync-protocol/target/debug/lan_sync.lib"
 )
     if(NOT LAN_SYNC_FOUND AND EXISTS "${_cand}")
         set(LAN_SYNC_FOUND TRUE)
@@ -340,9 +345,16 @@ if(LAN_SYNC_FOUND)
     if(APPLE)
         target_link_libraries(${PROJECT_NAME} PRIVATE
             "-framework Security" "-framework SystemConfiguration")
+    elseif(WIN32)
+        # rustc 静态库在 MSVC 上还要这些系统库（ws2_32 已在 OS_LINK_OPTS）。
+        target_link_libraries(${PROJECT_NAME} PRIVATE
+            ntdll userenv bcrypt advapi32 crypt32 secur32 ncrypt iphlpapi)
     endif()
     message(STATUS "LAN Sync enabled (${LAN_SYNC_LIB})")
 else()
+    if(WIN32 OR APPLE)
+        message(FATAL_ERROR "liblan_sync not found — run tools/build_lan_sync.sh (desktop builds require WITH_LAN_SYNC)")
+    endif()
     message(STATUS "liblan_sync not found — run tools/build_lan_sync.sh to enable LAN Sync")
 endif()
 

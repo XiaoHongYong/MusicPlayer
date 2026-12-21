@@ -477,15 +477,35 @@ function pack_windows() {
     echo "Copied MusicPlayer.exe → ${RELEASE_DIR}"
 }
 
-# 桌面链接用的 lan-sync 静态库（随 Debug/Release 选 profile）。
+# lan-sync-protocol 与 TinyJS 一样是独立仓，Windows 检出后常缺这份源码。
+function ensure_lan_sync_protocol() {
+    if [ -f "${CUR_DIR}/lan-sync-protocol/Cargo.toml" ]; then
+        return 0
+    fi
+    if [ -d "${CUR_DIR}/lan-sync-protocol" ]; then
+        echo "Removing incomplete lan-sync-protocol (missing Cargo.toml)..."
+        rm -rf "${CUR_DIR}/lan-sync-protocol"
+    fi
+    echo "Cloning lan-sync-protocol..."
+    if git clone git@gitee.com:xiaohongyong/lan-sync-protocol.git "${CUR_DIR}/lan-sync-protocol"; then
+        return 0
+    fi
+    if git clone https://gitee.com/xiaohongyong/lan-sync-protocol.git "${CUR_DIR}/lan-sync-protocol"; then
+        return 0
+    fi
+    echo "ERROR: failed to clone lan-sync-protocol (need it for WITH_LAN_SYNC)."
+    exit 1
+}
+
+# 桌面链接用的 lan-sync 静态库。失败则中止：桌面默认必须启用 WITH_LAN_SYNC。
 function build_lan_sync_for_desktop() {
-    # lan-sync 始终 cargo --release：避免 Debug 再编一份 target/debug，减小磁盘占用并复用产物
+    ensure_lan_sync_protocol
     if ! command -v cargo >/dev/null 2>&1; then
         echo "ERROR: cargo not found; LAN Sync requires Rust (https://rustup.rs)."
         exit 1
     fi
-    echo "Build LAN Sync library (release)..."
-    "${CUR_DIR}/tools/build_lan_sync.sh" release
+    echo "Build LAN Sync library (${BUILD_TYPE})..."
+    "${CUR_DIR}/tools/build_lan_sync.sh" "${BUILD_TYPE}"
     exit_if_err "Failed to build lan-sync (tools/build_lan_sync.sh)."
 }
 

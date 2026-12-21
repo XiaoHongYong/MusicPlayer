@@ -75,13 +75,15 @@ flowchart TB
 
 ### 桌面（macOS / Windows）
 
-`./build.sh` 在 `-g` / `-b` 前会自动调用 `tools/build_lan_sync.sh`（宿主 Debug/Release 都走 `cargo --release`，避免双份 `target/debug`），无需手动预编译。
+`./build.sh` 在 `-g` / `-b` 前会自动调用 `tools/build_lan_sync.sh`。缺 `lan-sync-protocol` 时会从 Gitee 克隆。桌面编译默认启用 `WITH_LAN_SYNC`，编库失败则中止。
+
+Unix 宿主始终 `cargo --release`。Windows MSVC 为对齐静态 CRT：Release 走 cargo release（`/MT`），Debug 走 cargo debug（`/MTd`，crate 的 `[profile.dev]` 已按 release 优化）。
 
 ```bash
 ./build.sh Debug -g -b
 ```
 
-产物落到 `third-parties/lan-sync/`，CMake 检测到 `liblan_sync.a` 后定义 `WITH_LAN_SYNC` 并链接。
+产物落到 `third-parties/lan-sync/`（Unix 为 `liblan_sync.a`，Windows 为 `lan_sync.lib`），CMake 检测到后定义 `WITH_LAN_SYNC` 并链接。
 
 `Cargo.toml` feature：
 

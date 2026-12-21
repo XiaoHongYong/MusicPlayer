@@ -14,6 +14,7 @@ import {
 import { api } from '@/api/client';
 import type { SyncOnceSummary, SyncServerCandidate } from '@/api/types';
 import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { useT } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -67,10 +68,9 @@ export function SyncJoinPage() {
   const { t, relative, summaryLine } = useSyncCopy();
   const qc = useQueryClient();
   const [tab, setTab] = useState<PageTab>('main');
-  const [selectedId, setSelectedId] = useState('');
+  const [pairingTarget, setPairingTarget] = useState<SyncServerCandidate | null>(null);
   const [passcode, setPasscode] = useState('');
-  const [manualHost, setManualHost] = useState('');
-  const [manualPort, setManualPort] = useState('18443');
+  const [pairError, setPairError] = useState('');
   const [message, setMessage] = useState('');
   const [candidates, setCandidates] = useState<SyncServerCandidate[]>([]);
   const [localSummary, setLocalSummary] = useState<SyncOnceSummary | null>(null);
@@ -141,10 +141,6 @@ export function SyncJoinPage() {
     mutationFn: () => api.syncClientDiscover(4000),
     onSuccess: (data) => {
       setCandidates(data.candidates ?? []);
-      const first = data.candidates?.[0];
-      if (first && !selectedId) {
-        setSelectedId(candidateId(first));
-      }
       setMessage(
         (data.candidates?.length ?? 0) > 0
           ? t('Found {n} server(s)', { n: data.candidates.length })
@@ -154,32 +150,22 @@ export function SyncJoinPage() {
     onError: (e: Error) => setMessage(e.message),
   });
 
-  const manualM = useMutation({
-    mutationFn: () =>
-      api.syncClientManual(manualHost.trim(), Number.parseInt(manualPort, 10) || 18443),
-    onSuccess: (data) => {
-      const c = data.candidate;
-      if (c) {
-        setCandidates((prev) => {
-          const id = candidateId(c);
-          const rest = prev.filter((x) => candidateId(x) !== id);
-          return [c, ...rest];
-        });
-        setSelectedId(candidateId(c));
-        setMessage(t('Server added'));
-      }
-    },
-    onError: (e: Error) => setMessage(e.message),
-  });
+  const closePairDialog = () => {
+    setPairingTarget(null);
+    setPasscode('');
+    setPairError('');
+  };
 
   const pairM = useMutation({
-    mutationFn: () => api.syncClientPair(selectedId, passcode.trim()),
+    mutationFn: ({ serverId, code }: { serverId: string; code: string }) =>
+      api.syncClientPair(serverId, code),
     onSuccess: () => {
+      closePairDialog();
       setMessage(t('Paired successfully. Sync will start automatically.'));
       autoSyncDone.current = false;
       invalidateStatus();
     },
-    onError: (e: Error) => setMessage(e.message),
+    onError: (e: Error) => setPairError(e.message),
   });
 
   const runSync = async (): Promise<SyncOnceSummary> => {
@@ -242,14 +228,12 @@ export function SyncJoinPage() {
     () =>
       setRoleM.isPending ||
       discoverM.isPending ||
-      manualM.isPending ||
       pairM.isPending ||
       syncM.isPending ||
       syncingRemote,
     [
       setRoleM.isPending,
       discoverM.isPending,
-      manualM.isPending,
       pairM.isPending,
       syncM.isPending,
       syncingRemote,
@@ -509,37 +493,12 @@ export function SyncJoinPage() {
             <section className="space-y-5 rounded-2xl border border-border/80 p-5">
               <div>
                 <h2 className="text-base font-medium">{t('Join a computer')}</h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {t('Discover a host, enter the passcode shown there, then pair.')}
-                </p>
               </div>
-
-              <ol className="grid gap-2 text-sm sm:grid-cols-3">
-                {[t('Discover'), t('Enter passcode'), t('Pair')].map((label, i) => (
-                  <li
-                    key={label}
-                    className="rounded-xl border border-border/70 bg-muted/20 px-3 py-2 text-muted-foreground"
-                  >
-                    <span className="mr-2 font-mono text-xs text-foreground/70">{i + 1}</span>
-                    {label}
-                  </li>
-                ))}
-              </ol>
 
               <div className="flex flex-wrap gap-2">
                 <Button type="button" disabled={busy} onClick={() => discoverM.mutate()}>
                   <RefreshCw size={14} className={cn(discoverM.isPending && 'animate-spin')} />
                   <span className="ml-2">{t('Discover on LAN')}</span>
-                </Button>
-                <Button
-                  type="button"
-                  disabled={busy || !selectedId || passcode.trim().length < 6 || pairM.isPending}
-                  onClick={() => pairM.mutate()}
-                >
-                  {pairM.isPending ? <Loader2 size={14} className="animate-spin" /> : <Link2 size={14} />}
-                  <span className="ml-2">
-                    {pairM.isPending ? t('Waiting for approval…') : t('Pair')}
-                  </span>
                 </Button>
               </div>
 
@@ -548,24 +507,27 @@ export function SyncJoinPage() {
                   {candidates.map((c) => {
                     const id = candidateId(c);
                     return (
-                      <li key={id || candidateHost(c)}>
-                        <button
+                      <li
+                        key={id || candidateHost(c)}
+                        className="flex items-center gap-3 px-4 py-3 text-sm"
+                      >
+                        <Server size={16} className="shrink-0 text-muted-foreground" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block font-medium">{c.instance_name || id}</span>
+                          <span className="block text-muted-foreground">{candidateHost(c)}</span>
+                        </span>
+                        <Button
                           type="button"
-                          className={cn(
-                            'flex w-full items-start gap-3 px-4 py-3 text-left text-sm transition hover:bg-accent',
-                            selectedId === id && 'bg-accent',
-                          )}
-                          onClick={() => setSelectedId(id)}
+                          disabled={busy || !id}
+                          onClick={() => {
+                            setPairingTarget(c);
+                            setPasscode('');
+                            setPairError('');
+                          }}
                         >
-                          <Server size={16} className="mt-0.5 shrink-0 text-muted-foreground" />
-                          <span className="min-w-0 flex-1">
-                            <span className="block font-medium">{c.instance_name || id}</span>
-                            <span className="block text-muted-foreground">{candidateHost(c)}</span>
-                          </span>
-                          {selectedId === id ? (
-                            <span className="text-xs text-primary">{t('Selected')}</span>
-                          ) : null}
-                        </button>
+                          <Link2 size={14} />
+                          <span className="ml-2">{t('Pair')}</span>
+                        </Button>
                       </li>
                     );
                   })}
@@ -574,48 +536,85 @@ export function SyncJoinPage() {
                 <p className="text-sm text-muted-foreground">
                   {discoverM.isPending
                     ? t('Searching the LAN…')
-                    : t('No candidates yet. Discover or add a host.')}
+                    : t('No servers found on the LAN')}
                 </p>
               )}
-
-              <div className="grid max-w-xl gap-2 sm:grid-cols-[1fr_100px_auto]">
-                <Input
-                  placeholder={t('Host IP or name')}
-                  value={manualHost}
-                  onChange={(e) => setManualHost(e.target.value)}
-                />
-                <Input
-                  placeholder={t('Port')}
-                  value={manualPort}
-                  onChange={(e) => setManualPort(e.target.value)}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy || !manualHost.trim()}
-                  onClick={() => manualM.mutate()}
-                >
-                  {t('Add')}
-                </Button>
-              </div>
-
-              <div className="max-w-xs">
-                <label className="mb-1 block text-xs text-muted-foreground">
-                  {t('Passcode from the other computer')}
-                </label>
-                <Input
-                  inputMode="numeric"
-                  maxLength={6}
-                  placeholder="123456"
-                  className="font-mono text-lg tracking-[0.3em]"
-                  value={passcode}
-                  onChange={(e) => setPasscode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                />
-              </div>
             </section>
           )}
         </div>
       )}
+
+      <Dialog
+        open={pairingTarget != null}
+        title={t('Enter passcode')}
+        onClose={() => {
+          if (pairM.isPending) return;
+          closePairDialog();
+        }}
+        className="max-w-md"
+      >
+        {pairingTarget ? (
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const id = candidateId(pairingTarget);
+              const code = passcode.trim();
+              if (!id || code.length < 6 || pairM.isPending) return;
+              setPairError('');
+              pairM.mutate({ serverId: id, code });
+            }}
+          >
+            <div className="flex items-start gap-3 rounded-xl border border-border/80 bg-muted/20 px-3 py-3 text-sm">
+              <Server size={16} className="mt-0.5 shrink-0 text-muted-foreground" />
+              <span className="min-w-0">
+                <span className="block font-medium">
+                  {pairingTarget.instance_name || candidateId(pairingTarget)}
+                </span>
+                <span className="block text-muted-foreground">{candidateHost(pairingTarget)}</span>
+              </span>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs text-muted-foreground">
+                {t('Passcode from the other computer')}
+              </label>
+              <Input
+                autoFocus
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="123456"
+                className="font-mono text-lg tracking-[0.3em]"
+                value={passcode}
+                disabled={pairM.isPending}
+                onChange={(e) => setPasscode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              />
+            </div>
+            {pairError ? (
+              <p className="text-sm text-rose-600 dark:text-rose-400">{pairError}</p>
+            ) : null}
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pairM.isPending}
+                onClick={closePairDialog}
+              >
+                {t('Cancel')}
+              </Button>
+              <Button type="submit" disabled={passcode.trim().length < 6 || pairM.isPending}>
+                {pairM.isPending ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Link2 size={14} />
+                )}
+                <span className="ml-2">
+                  {pairM.isPending ? t('Waiting for approval…') : t('Pair')}
+                </span>
+              </Button>
+            </div>
+          </form>
+        ) : null}
+      </Dialog>
     </div>
   );
 }

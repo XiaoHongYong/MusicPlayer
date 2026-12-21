@@ -1,19 +1,29 @@
 #include "LanSyncService.h"
 
 #include "lan_sync.h"
-#include "Utils/Utils.h"
-#include "Utils/rapidjson.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
-#include <cerrno>
-#include <chrono>
-#include <cstring>
 #include <fcntl.h>
-#include <fstream>
 #include <netinet/in.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
+
+#include "Utils/Utils.h"
+#include "Utils/rapidjson.h"
+
+#include <cerrno>
+#include <chrono>
+#include <cstring>
+#include <fstream>
 #include <unordered_map>
 
 namespace {
@@ -37,6 +47,41 @@ std::string takeLastError(const std::string &fallback) {
 
 /** 探测本机端口是否在听，便于确认 rustls/HTTPS 是否真的起来。 */
 bool probeLocalTcp(uint16_t port) {
+#ifdef _WIN32
+    SOCKET fd = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (fd == INVALID_SOCKET) {
+        return false;
+    }
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    u_long nonblock = 1;
+    ioctlsocket(fd, FIONBIO, &nonblock);
+    int rc = ::connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr));
+    bool ok = false;
+    if (rc == 0) {
+        ok = true;
+    } else {
+        int wsa = WSAGetLastError();
+        if (wsa == WSAEWOULDBLOCK || wsa == WSAEINPROGRESS) {
+            fd_set wfds;
+            FD_ZERO(&wfds);
+            FD_SET(fd, &wfds);
+            timeval tv{0, 300000}; // 300ms
+            if (select(0, nullptr, &wfds, nullptr, &tv) > 0) {
+                int err = 0;
+                int len = sizeof(err);
+                if (getsockopt(fd, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&err), &len) == 0
+                    && err == 0) {
+                    ok = true;
+                }
+            }
+        }
+    }
+    closesocket(fd);
+    return ok;
+#else
     int fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
         return false;
@@ -68,6 +113,7 @@ bool probeLocalTcp(uint16_t port) {
     }
     ::close(fd);
     return ok;
+#endif
 }
 
 } // namespace
